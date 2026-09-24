@@ -1,0 +1,172 @@
+syntax = "proto3";
+
+package strategy.v1;
+
+option go_package = "stocker/backend/pkg/proto/strategy/v1;strategyv1";
+
+// 策略服务：多因子打分、周度推荐生成、绩效跟踪与回测。
+// 撮合口径见 docs/data-conventions.md：周五收盘生成推荐，买入价为下一交易日开盘（前复权）。
+service StrategyService {
+  rpc HealthCheck(HealthCheckRequest) returns (HealthCheckResponse);
+
+  // 生成/查询推荐
+  rpc RunStrategy(RunStrategyRequest) returns (RunStrategyResponse);
+  rpc GetRecommendations(GetRecommendationsRequest) returns (GetRecommendationsResponse);
+  rpc GetPerformanceSummary(GetPerformanceSummaryRequest) returns (GetPerformanceSummaryResponse);
+
+  // 绩效跟踪（日常由 cron 触发，也可手动）
+  rpc TrackRecommendations(TrackRecommendationsRequest) returns (TrackRecommendationsResponse);
+
+  // 回测
+  rpc RunBacktest(RunBacktestRequest) returns (RunBacktestResponse);
+
+  // 组合优化（最优夏普权重 + 整手资金分配）
+  rpc OptimizePortfolio(OptimizePortfolioRequest) returns (OptimizePortfolioResponse);
+
+  rpc GetStrategyRuns(GetStrategyRunsRequest) returns (GetStrategyRunsResponse);
+}
+
+message HealthCheckRequest {}
+
+message HealthCheckResponse {
+  string status = 1;
+}
+
+message RunStrategyRequest {
+  // 空 = 默认策略 multi_factor
+  string strategy_code = 1;
+}
+
+message RunStrategyResponse {
+  int64 run_id = 1;
+  string week = 2; // 如 2026-W38
+  int32 recommended = 3; // 本期推荐数量
+}
+
+message GetRecommendationsRequest {
+  string week = 1; // 空 = 最新一期
+  string strategy_code = 2; // 空 = 默认策略
+}
+
+message FactorScore {
+  string name = 1;
+  double score = 2; // 行业内标准化后的分值
+}
+
+message Recommendation {
+  string stock_code = 1;
+  string stock_name = 2;
+  string industry = 3;
+  double score = 4; // 综合分
+  repeated FactorScore factors = 5;
+  double price_at_rec = 6; // 推荐日收盘（前复权）
+  double ret_week = 7; // tracked=false 时无意义
+  double ret_month = 8;
+  double ret_to_date = 9;
+  bool tracked = 10;
+}
+
+message GetRecommendationsResponse {
+  string week = 1;
+  repeated Recommendation recommendations = 2; // 按综合分倒序
+}
+
+message WeekPerformance {
+  string week = 1;
+  int32 total = 2;
+  int32 tracked = 3;
+  double avg_ret_week = 4; // 百分数，如 2.1 表示 +2.1%
+  double win_rate_week = 5; // 0~1
+  double avg_ret_month = 6;
+  double win_rate_month = 7;
+}
+
+message GetPerformanceSummaryRequest {}
+
+message GetPerformanceSummaryResponse {
+  repeated WeekPerformance weeks = 1; // 按周倒序
+  double overall_avg_ret_week = 2;
+  double overall_win_rate_week = 3;
+}
+
+message TrackRecommendationsRequest {}
+
+message TrackRecommendationsResponse {
+  int32 updated = 1;
+}
+
+message RunBacktestRequest {
+  string strategy_code = 1;
+  string start_date = 2; // YYYY-MM-DD
+  string end_date = 3; // 可空 = 至今
+  int32 top_n = 4; // 持仓数，0 = 策略默认
+  double fee_bps = 5; // 单边费率（万分之几），0 = 默认 5
+}
+
+message EquityPoint {
+  string date = 1;
+  double strategy = 2; // 净值，起始为 1
+  double benchmark = 3; // 沪深300 净值
+}
+
+message RunBacktestResponse {
+  bool ok = 1; // 数据不足等原因失败时 false
+  string message = 2;
+  repeated EquityPoint equity_curve = 3; // 按日期升序
+  double total_return = 4; // 百分数
+  double annual_return = 5;
+  double max_drawdown = 6; // 正数，如 15.2 表示 -15.2%
+  double win_rate = 7; // 周度胜率 0~1
+  double benchmark_return = 8; // 百分数
+  double sharpe = 9; // 年化夏普（周收益年化）
+}
+
+message OptimizePortfolioRequest {
+  repeated string codes = 1; // 候选股票（自动模式为全量候选池）
+  double budget = 2; // 总预算（元）；0 = 不算手数
+  int32 lookback_weeks = 3; // 回看周数，0 = 默认 104
+  double max_weight = 4; // 单股权重上限，0 = 默认 0.4
+  bool auto_pick = 5; // true = 预算约束下遍历子集找夏普最高
+}
+
+message PortfolioAsset {
+  string code = 1;
+  string name = 2;
+  string industry = 3;
+  double weight = 4; // 优化权重
+  double price = 5; // 最新不复权收盘（真实价格）
+  int64 shares = 6; // 建议股数（整百；0 = 预算不足一手）
+  double amount = 7; // shares × price
+  double actual_weight = 8; // 整手后实际权重
+  double exp_ret_week = 9; // 收缩后期望周收益（小数）
+  bool short_sample = 10; // 周样本 < 52，协方差按零相关近似
+}
+
+message OptimizePortfolioResponse {
+  repeated PortfolioAsset assets = 1; // 按权重降序（自动模式仅含选中子集）
+  double sharpe = 2; // 年化（rf 扣除；整手后实际权重口径）
+  double exp_ret_annual = 3; // 小数，如 0.12 = 12%
+  double vol_annual = 4;
+  double equal_weight_sharpe = 5; // 等权组合对照
+  double cash_left = 6; // 剩余现金（元）
+  int32 weeks_used = 7; // 实际样本周数
+  int32 subsets_evaluated = 8; // 自动模式评估的可行子集数
+}
+
+message StrategyRun {
+  int64 id = 1;
+  string strategy_code = 2;
+  string week = 3;
+  string status = 4; // running / success / failed
+  string detail = 5; // JSON 统计或错误摘要
+  string started_at = 6;
+  string finished_at = 7;
+}
+
+message GetStrategyRunsRequest {
+  int32 limit = 1; // 默认 20
+}
+
+message GetStrategyRunsResponse {
+  repeated StrategyRun runs = 1; // 按开始时间倒序
+}

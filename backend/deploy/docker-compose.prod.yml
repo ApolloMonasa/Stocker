@@ -1,0 +1,69 @@
+# 生产编排：PostgreSQL + 三服务（同一镜像不同入口）。
+# 使用：podman-compose -f backend/deploy/docker-compose.prod.yml up -d
+#       或 docker compose -f backend/deploy/docker-compose.prod.yml up -d
+# 首次部署后进入 gateway 容器执行冷启动（见 docs/deploy.md）。
+name: stocker
+
+x-common: &common
+  image: stocker:latest
+  restart: unless-stopped
+  environment: &common-env
+    DATABASE_URL: postgres://stocker:${POSTGRES_PASSWORD:-stocker}@postgres:5432/stocker?sslmode=disable
+    TZ: Asia/Shanghai
+    MARKET_DATA_GRPC_ADDR: market-data:9091
+    STRATEGY_GRPC_ADDR: strategy:9092
+    BARS_SOURCE: ${BARS_SOURCE:-eastmoney}
+    RATE_LIMIT_RPS: ${RATE_LIMIT_RPS:-4}
+  depends_on:
+    postgres:
+      condition: service_healthy
+
+services:
+  postgres:
+    image: docker.m.daocloud.io/library/postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: stocker
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-stocker}
+      POSTGRES_DB: stocker
+      TZ: Asia/Shanghai
+    volumes:
+      - stocker-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U stocker"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  market-data:
+    <<: *common
+    command: ["/app/bin/market-data"]
+    environment:
+      <<: *common-env
+      MARKET_DATA_GRPC_ADDR: ":9091"
+
+  strategy:
+    <<: *common
+    command: ["/app/bin/strategy"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      market-data:
+        condition: service_started
+    environment:
+      <<: *common-env
+      STRATEGY_GRPC_ADDR: ":9092"
+
+  gateway:
+    <<: *common
+    command: ["/app/bin/gateway"]
+    ports:
+      - "${GATEWAY_PORT:-8080}:8080"
+    depends_on:
+      market-data:
+        condition: service_started
+      strategy:
+        condition: service_started
+
+volumes:
+  stocker-pgdata:

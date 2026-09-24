@@ -1,0 +1,10 @@
+DROP TABLE IF EXISTS recommendations;
+DROP TABLE IF EXISTS strategy_runs;
+DROP TABLE IF EXISTS sync_runs;
+DROP TABLE IF EXISTS strategies;
+DROP TABLE IF EXISTS financial_metrics;
+DROP TABLE IF EXISTS trade_calendar;
+DROP TABLE IF EXISTS index_bars;
+DROP TABLE IF EXISTS daily_bars;
+DROP TABLE IF EXISTS stocks;
+DROP TABLE IF EXISTS users;

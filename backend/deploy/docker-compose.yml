@@ -1,0 +1,23 @@
+# 本地/云部署基础设施。M6 会扩展为包含三个服务与前端的生产编排。
+# 本机使用 podman 且 docker.io 不可达时，可将 image 换为
+# docker.m.daocloud.io/library/postgres:16-alpine（Makefile 的 db-up 已默认如此）。
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: stocker-postgres
+    environment:
+      POSTGRES_USER: stocker
+      POSTGRES_PASSWORD: stocker
+      POSTGRES_DB: stocker
+    ports:
+      - "5432:5432"
+    volumes:
+      - stocker-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U stocker"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  stocker-pgdata:

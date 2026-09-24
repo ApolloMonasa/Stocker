@@ -1,0 +1,160 @@
+syntax = "proto3";
+
+package marketdata.v1;
+
+option go_package = "stocker/backend/pkg/proto/marketdata/v1;marketdatav1";
+
+// 行情数据服务：对接公开行情接口（东财为主、新浪兜底），负责抓取与存储。
+// 价格口径见 docs/data-conventions.md：存储不复权 OHLC + 复权因子，
+// adjusted=true 时由服务端换算为前复权价返回。
+service MarketDataService {
+  rpc HealthCheck(HealthCheckRequest) returns (HealthCheckResponse);
+
+  // ---- 触发类：异步执行，立即返回 run_id，进度经 GetSyncRuns 查询 ----
+  rpc SyncStockList(SyncStockListRequest) returns (SyncTriggerResponse);
+  rpc SyncDailyBars(SyncDailyBarsRequest) returns (SyncTriggerResponse);
+  rpc SyncFinancials(SyncFinancialsRequest) returns (SyncTriggerResponse);
+  rpc SyncIndexes(SyncIndexesRequest) returns (SyncTriggerResponse);
+
+  // ---- 查询类 ----
+  rpc GetStock(GetStockRequest) returns (GetStockResponse);
+  rpc GetBars(GetBarsRequest) returns (GetBarsResponse);
+  rpc GetFinancials(GetFinancialsRequest) returns (GetFinancialsResponse);
+  rpc GetIndexBars(GetIndexBarsRequest) returns (GetIndexBarsResponse);
+  rpc GetTradeCalendar(GetTradeCalendarRequest) returns (GetTradeCalendarResponse);
+  rpc GetSyncRuns(GetSyncRunsRequest) returns (GetSyncRunsResponse);
+}
+
+message HealthCheckRequest {}
+
+message HealthCheckResponse {
+  string status = 1;
+}
+
+message SyncStockListRequest {
+  // full=true 时强制全量刷新股票基础信息
+  bool full = 1;
+}
+
+message SyncDailyBarsRequest {
+  enum Mode {
+    MODE_UNSPECIFIED = 0;
+    // 增量：对照交易日历补最近缺口
+    MODE_INCREMENTAL = 1;
+    // 回填：冷启动全量历史（分批、断点续抓）
+    MODE_BACKFILL = 2;
+  }
+  Mode mode = 1;
+  // 空表示全部股票
+  repeated string codes = 2;
+}
+
+message SyncFinancialsRequest {
+  repeated string codes = 1;
+}
+
+message SyncIndexesRequest {}
+
+message SyncTriggerResponse {
+  int64 run_id = 1;
+}
+
+message GetStockRequest {
+  // 6 位代码，如 600519
+  string code = 1;
+}
+
+message GetStockResponse {
+  string code = 1;
+  string name = 2;
+  string exchange = 3; // SH / SZ / BJ
+  string industry = 4;
+  string list_date = 5; // YYYY-MM-DD
+  bool is_st = 6;
+}
+
+message GetBarsRequest {
+  string code = 1;
+  string start_date = 2; // YYYY-MM-DD，可空
+  string end_date = 3; // YYYY-MM-DD，可空
+  int32 limit = 4; // 取最近 N 根，0 表示不限制
+  bool adjusted = 5; // true 返回前复权价
+}
+
+message Bar {
+  string trade_date = 1; // YYYY-MM-DD
+  double open = 2;
+  double high = 3;
+  double low = 4;
+  double close = 5;
+  int64 volume = 6; // 股
+  double amount = 7; // 元
+  double adj_factor = 8; // 复权因子（adjusted=true 时恒为 1）
+}
+
+message GetBarsResponse {
+  repeated Bar bars = 1; // 按日期升序
+}
+
+message Financial {
+  string stock_code = 1;
+  string report_period = 2; // 报告期，如 2025-06-30
+  string announce_date = 3; // 公告日，因子按此对齐避免前视偏差
+  // PE/PB 不落库（依赖价格会失真），存 eps/bps，由因子层用当时价格推导
+  double eps = 4; // 基本每股收益（元）
+  double bps = 5; // 每股净资产（元）
+  double roe = 6;
+  double revenue_yoy = 7; // 百分数，如 12.5 表示 +12.5%
+  double profit_yoy = 8;
+  double gross_margin = 9;
+}
+
+message GetFinancialsRequest {
+  string code = 1;
+  int32 limit = 2; // 最近 N 期
+}
+
+message GetFinancialsResponse {
+  repeated Financial financials = 1; // 按报告期倒序
+}
+
+message GetIndexBarsRequest {
+  // 指数代码：000001（上证指数）、000300（沪深300）等
+  string index_code = 1;
+  int32 limit = 2;
+}
+
+message GetIndexBarsResponse {
+  repeated Bar bars = 1; // 按日期升序（指数无复权）
+}
+
+message TradeDate {
+  string date = 1;
+  bool is_open = 2;
+}
+
+message GetTradeCalendarRequest {
+  string start_date = 1;
+  string end_date = 2;
+}
+
+message GetTradeCalendarResponse {
+  repeated TradeDate dates = 1;
+}
+
+message SyncRun {
+  int64 id = 1;
+  string kind = 2; // stock_list / daily_bars / financials / indexes
+  string status = 3; // running / success / failed
+  string detail = 4; // JSON 统计或错误摘要
+  string started_at = 5;
+  string finished_at = 6;
+}
+
+message GetSyncRunsRequest {
+  int32 limit = 1; // 默认 20
+}
+
+message GetSyncRunsResponse {
+  repeated SyncRun runs = 1; // 按开始时间倒序
+}
