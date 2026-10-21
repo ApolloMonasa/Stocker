@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"crypto/subtle"
 	"net/http"
 	"strconv"
 	"time"
@@ -13,7 +14,7 @@ import (
 )
 
 // registerAPI v1 业务路由（前端唯一入口）。
-func registerAPI(api *gin.RouterGroup, cl *Clients) {
+func registerAPI(api *gin.RouterGroup, cl *Clients, adminToken string) {
 	api.GET("/recommendations", handleRecommendations(cl))
 	api.GET("/recommendations/performance", handlePerformance(cl))
 	api.GET("/stocks/:code", handleStock(cl))
@@ -22,10 +23,30 @@ func registerAPI(api *gin.RouterGroup, cl *Clients) {
 	api.POST("/portfolio/optimize", handlePortfolioOptimize(cl))
 	api.GET("/runs", handleRuns(cl))
 
-	admin := api.Group("/admin")
+	admin := api.Group("/admin", adminGuard(adminToken))
 	admin.POST("/sync", handleSync(cl))
 	admin.POST("/run-strategy", handleRunStrategy(cl))
 	admin.POST("/track", handleTrack(cl))
+}
+
+// adminGuard 管理接口令牌校验：ADMIN_TOKEN 为空时放行（本地开发），
+// 非空时要求 X-Admin-Token 头或 token 查询参数匹配（常数时间比较）。
+func adminGuard(token string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if token == "" {
+			c.Next()
+			return
+		}
+		got := c.GetHeader("X-Admin-Token")
+		if got == "" {
+			got = c.Query("token")
+		}
+		if subtle.ConstantTimeCompare([]byte(got), []byte(token)) != 1 {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"message": "管理令牌缺失或不正确（X-Admin-Token）"})
+			return
+		}
+		c.Next()
+	}
 }
 
 func handleRecommendations(cl *Clients) gin.HandlerFunc {

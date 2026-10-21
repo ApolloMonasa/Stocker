@@ -14,6 +14,8 @@ x-common: &common
     STRATEGY_GRPC_ADDR: strategy:9092
     BARS_SOURCE: ${BARS_SOURCE:-eastmoney}
     RATE_LIMIT_RPS: ${RATE_LIMIT_RPS:-4}
+    TUSHARE_TOKEN: ${TUSHARE_TOKEN:-}
+    TUSHARE_QPS: ${TUSHARE_QPS:-0.8}
   depends_on:
     postgres:
       condition: service_healthy
@@ -37,14 +39,14 @@ services:
 
   market-data:
     <<: *common
-    command: ["/app/bin/market-data"]
+    entrypoint: ["/app/bin/market-data"]
     environment:
       <<: *common-env
       MARKET_DATA_GRPC_ADDR: ":9091"
 
   strategy:
     <<: *common
-    command: ["/app/bin/strategy"]
+    entrypoint: ["/app/bin/strategy"]
     depends_on:
       postgres:
         condition: service_healthy
@@ -56,9 +58,15 @@ services:
 
   gateway:
     <<: *common
-    command: ["/app/bin/gateway"]
+    # 默认 ENTRYPOINT 即 gateway，无需覆盖
+    environment:
+      <<: *common-env
+      # 公网部署务必设置（.env 里 ADMIN_TOKEN=随机长串）——/admin 接口的令牌
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-}
     ports:
-      - "${GATEWAY_PORT:-8080}:8080"
+      # 直接公网访问用 "${GATEWAY_PORT:-8080}:8080"；
+      # 套 Nginx/Caddy 反向代理（推荐，见 docs/deploy.md）时只绑本机回环：
+      - "${GATEWAY_BIND:-127.0.0.1}:${GATEWAY_PORT:-8080}:8080"
     depends_on:
       market-data:
         condition: service_started

@@ -1,9 +1,9 @@
 import { useState } from 'react'
-import { App, Button, Card, Empty, Radio, Space, Table, Tag, Typography } from 'antd'
+import { App, Button, Card, Empty, Input, Radio, Space, Table, Tag, Typography } from 'antd'
 import { SyncOutlined, ThunderboltOutlined, LineChartOutlined } from '@ant-design/icons'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ColumnsType } from 'antd/es/table'
-import { fetchRuns, triggerRunStrategy, triggerSync, triggerTrack } from '../api/client'
+import { ADMIN_TOKEN_KEY, fetchRuns, triggerRunStrategy, triggerSync, triggerTrack } from '../api/client'
 import { STRATEGY_OPTIONS, type RunItem } from '../api/types'
 
 // 任务类型中文标签与说明
@@ -194,6 +194,18 @@ export default function StatusPage() {
           >
             运行策略
           </Button>
+          <Input.Password
+            size="small"
+            style={{ width: 140 }}
+            placeholder="管理令牌"
+            defaultValue={localStorage.getItem(ADMIN_TOKEN_KEY) ?? ''}
+            onChange={(e) => {
+              const v = e.target.value.trim()
+              if (v) localStorage.setItem(ADMIN_TOKEN_KEY, v)
+              else localStorage.removeItem(ADMIN_TOKEN_KEY)
+            }}
+            title="公网部署设置了 ADMIN_TOKEN 时填写；本地部署留空"
+          />
         </Space>
       }
     >

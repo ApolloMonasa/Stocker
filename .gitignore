@@ -23,3 +23,8 @@ data/
 .DS_Store
 backups/
 .zcode/
+
+# 课程汇报/契约文档（二进制，按需手动 git add -f 单独发布）
+docs/*.pptx
+docs/*.docx
+docs/*.png

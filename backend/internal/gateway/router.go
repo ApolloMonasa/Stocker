@@ -20,7 +20,8 @@ import (
 const ctxUserID = "user_id"
 
 // NewRouter 构建 gateway 的 HTTP 路由。staticDir 非空时托管前端（SPA 回退到 index.html）。
-func NewRouter(log *slog.Logger, cl *Clients, corsOrigins []string, staticDir string) *gin.Engine {
+// adminToken 非空时 /api/v1/admin/* 需携带 X-Admin-Token 头（公网部署必需，本地可留空）。
+func NewRouter(log *slog.Logger, cl *Clients, corsOrigins []string, staticDir, adminToken string) *gin.Engine {
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
 	r.Use(gin.Recovery(), requestLog(log), cors(corsOrigins))
@@ -35,7 +36,7 @@ func NewRouter(log *slog.Logger, cl *Clients, corsOrigins []string, staticDir st
 			"user_id": userID(c),
 		})
 	})
-	registerAPI(api, cl)
+	registerAPI(api, cl, adminToken)
 
 	if staticDir != "" {
 		r.NoRoute(func(c *gin.Context) {

@@ -87,6 +87,7 @@ type Gateway struct {
 	HTTPAddr    string
 	CORSOrigins []string
 	StaticDir   string // 前端静态文件目录（生产模式托管；空 = 关闭）
+	AdminToken  string // /admin 接口令牌（空 = 不鉴权，仅建议本地开发留空；公网部署务必设置）
 }
 
 func LoadGateway() Gateway {
@@ -95,6 +96,7 @@ func LoadGateway() Gateway {
 		HTTPAddr:    getenv("GATEWAY_HTTP_ADDR", ":8080"),
 		CORSOrigins: getenvSlice("CORS_ORIGINS", []string{"http://localhost:5173"}),
 		StaticDir:   getenv("GATEWAY_STATIC_DIR", ""),
+		AdminToken:  getenv("ADMIN_TOKEN", ""),
 	}
 }
 

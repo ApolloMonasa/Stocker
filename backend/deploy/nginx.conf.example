@@ -1,0 +1,47 @@
+# Stocker 反向代理示例（Nginx）：自有域名 + HTTPS
+# 用法：sudo cp nginx.conf.example /etc/nginx/sites-available/stocker.conf
+#       按注释替换域名后 ln -s 到 sites-enabled，再 certbot 签发证书（见 docs/deploy.md 第 6 节）
+# 前提：docker-compose.prod.yml 已用 GATEWAY_BIND=127.0.0.1 启动（面板只监听本机回环）
+
+# HTTP → HTTPS 跳转（certbot 首签前先把 443 段注释掉、用 80 段的纯代理完成签发）
+server {
+    listen 80;
+    server_name stocker.example.com;          # ← 换成你的域名
+
+    location /.well-known/acme-challenge/ {   # certbot HTTP 验签路径，必须直连
+        root /var/www/certbot;
+    }
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
+
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name stocker.example.com;          # ← 换成你的域名
+
+    # certbot --nginx 会自动填充这两行；手动路径示例如下
+    ssl_certificate     /etc/letsencrypt/live/stocker.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/stocker.example.com/privkey.pem;
+
+    # 上传体积：仅组合优化等小 JSON，1m 足够
+    client_max_body_size 1m;
+
+    # 回测/优化接口可能耗时数分钟，放宽代理超时
+    proxy_read_timeout 660s;
+    proxy_send_timeout 660s;
+
+    location / {
+        proxy_pass http://127.0.0.1:8080;     # gateway 绑定的回环端口
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+
+        # 前端静态资源与 API 同源，无需 CORS；加一层压缩
+        gzip on;
+        gzip_types text/css application/javascript application/json image/svg+xml;
+        gzip_min_length 1024;
+    }
+}

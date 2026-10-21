@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# 机器重启后的环境恢复：postgres 容器 → 后端两服务 → 前端 dev。
-# 幂等，可重复执行；日志统一放 /var/tmp（跨重启保留）。
+# 机器重启后的后台恢复：postgres 容器 → 后端三服务 → 前端 dev（nohup 后台，日志在 /var/tmp）。
+# 定位：`make dev` 的后台变体——适合重启后恢复环境、不需要盯日志的场景。
+# 日常开发请优先用 `make dev`（前台实时日志，Ctrl-C 一键全停）。
+# 幂等，可重复执行。
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 log(){ echo "[$(date '+%T')] $*"; }

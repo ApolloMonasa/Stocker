@@ -44,16 +44,23 @@ export async function fetchRuns(limit = 30): Promise<RunsResponse> {
   return (await api.get<RunsResponse>('/runs', { params: { limit } })).data
 }
 
+// 管理令牌（公网部署时由运维在 .env 设置 ADMIN_TOKEN，页面「运行状态」可配置）
+export const ADMIN_TOKEN_KEY = 'stocker-admin-token'
+function adminHeaders(): Record<string, string> {
+  const t = localStorage.getItem(ADMIN_TOKEN_KEY)
+  return t ? { 'X-Admin-Token': t } : {}
+}
+
 export async function triggerSync(kind: string): Promise<AdminActionResponse> {
-  return (await api.post<AdminActionResponse>('/admin/sync', {}, { params: { kind } })).data
+  return (await api.post<AdminActionResponse>('/admin/sync', {}, { params: { kind }, headers: adminHeaders(), timeout: 600_000 })).data
 }
 
 export async function triggerRunStrategy(strategy = 'multi_factor'): Promise<AdminActionResponse> {
-  return (await api.post<AdminActionResponse>('/admin/run-strategy', {}, { params: { strategy }, timeout: 600_000 })).data
+  return (await api.post<AdminActionResponse>('/admin/run-strategy', {}, { params: { strategy }, headers: adminHeaders(), timeout: 600_000 })).data
 }
 
 export async function triggerTrack(): Promise<AdminActionResponse> {
-  return (await api.post<AdminActionResponse>('/admin/track')).data
+  return (await api.post<AdminActionResponse>('/admin/track', {}, { headers: adminHeaders() })).data
 }
 
 export async function optimizePortfolio(req: OptimizeRequest): Promise<OptimizeResult> {

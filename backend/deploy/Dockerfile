@@ -1,10 +1,14 @@
 # Stocker 全栈镜像：Go 三服务 + 前端静态文件（gateway 托管）。
 # 在仓库根目录构建（上下文为仓库根）：
 #   podman build -f backend/deploy/Dockerfile -t stocker:latest .
+# 基础镜像源可按网络环境覆盖（默认国内 daocloud；海外/畅通网络用官方 docker.io）：
+#   podman build --build-arg REGISTRY_MIRROR=library -t stocker:latest .        # docker.io
+#   podman build --build-arg REGISTRY_MIRROR=docker.1ms.run/library -t stocker . # 其它镜像源
 # 单镜像多角色：compose 通过 command 指定服务入口。
 
 # ---- Stage 1: Go 编译 ----
-FROM docker.m.daocloud.io/library/golang:1.26-alpine AS go-build
+ARG REGISTRY_MIRROR=docker.m.daocloud.io/library
+FROM ${REGISTRY_MIRROR}/golang:1.26-alpine AS go-build
 ARG GOPROXY=https://goproxy.cn,direct
 ENV CGO_ENABLED=0 GOOS=linux
 WORKDIR /src
@@ -16,7 +20,7 @@ RUN go build -ldflags="-s -w" -o /out/market-data ./cmd/market-data \
  && go build -ldflags="-s -w" -o /out/gateway ./cmd/gateway
 
 # ---- Stage 2: 前端构建 ----
-FROM docker.m.daocloud.io/library/node:22-alpine AS web-build
+FROM ${REGISTRY_MIRROR}/node:22-alpine AS web-build
 ARG NPM_REGISTRY=https://registry.npmmirror.com
 WORKDIR /web
 COPY frontend/package.json frontend/package-lock.json ./
@@ -25,7 +29,7 @@ COPY frontend/ ./
 RUN npm run build
 
 # ---- Stage 3: 运行镜像 ----
-FROM docker.m.daocloud.io/library/alpine:3.20
+FROM ${REGISTRY_MIRROR}/alpine:3.20
 RUN apk add --no-cache ca-certificates tzdata && \
     cp /usr/share/zoneinfo/Asia/Shanghai /etc/localtime && \
     echo "Asia/Shanghai" > /etc/timezone && \

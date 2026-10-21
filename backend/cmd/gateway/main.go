@@ -29,7 +29,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:    cfg.HTTPAddr,
-		Handler: gateway.NewRouter(logg, clients, cfg.CORSOrigins, cfg.StaticDir),
+		Handler: gateway.NewRouter(logg, clients, cfg.CORSOrigins, cfg.StaticDir, cfg.AdminToken),
 	}
 
 	go func() {
