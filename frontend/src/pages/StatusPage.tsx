@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { App, Button, Card, Empty, Input, Radio, Space, Table, Tag, Typography } from 'antd'
 import { SyncOutlined, ThunderboltOutlined, LineChartOutlined } from '@ant-design/icons'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -56,12 +56,36 @@ function describeDetail(kind: string, detail: string): string {
   }
 }
 
+// StrategyPicker 弹窗内的算法单选：modal.confirm 的 content 是调用时的一次性快照，
+// 父组件 state 变化不会重渲染弹窗——单选必须自持内部状态，
+// 选中值经 ref 实时传出，供 onOk 回调读取（修复"选不动且实际总是跑默认算法"）。
+function StrategyPicker({ picked }: { picked: { current: string } }) {
+  const [value, setValue] = useState(picked.current)
+  return (
+    <Radio.Group
+      value={value}
+      onChange={(e) => {
+        setValue(e.target.value)
+        picked.current = e.target.value
+      }}
+    >
+      <Space direction="vertical">
+        {STRATEGY_OPTIONS.map((o) => (
+          <Radio key={o.code} value={o.code}>
+            {o.label} <span style={{ color: 'var(--text-2)' }}>· {o.desc}</span>
+          </Radio>
+        ))}
+      </Space>
+    </Radio.Group>
+  )
+}
+
 // 运行状态：数据同步/策略运行记录 + 手动触发
 export default function StatusPage() {
   const { message, modal } = App.useApp()
   const queryClient = useQueryClient()
   const [busy, setBusy] = useState<string | null>(null)
-  const [algo, setAlgo] = useState('multi_factor')
+  const pickedAlgo = useRef('multi_factor') // 弹窗选中值的实时载体（跨弹窗保留上次选择）
   const runsQuery = useQuery({ queryKey: ['runs'], queryFn: () => fetchRuns(30), refetchInterval: 10_000 })
 
   const withBusy = async (key: string, fn: () => Promise<{ msg: string }>) => {
@@ -170,25 +194,17 @@ export default function StatusPage() {
             onClick={() =>
               modal.confirm({
                 title: '立即运行策略生成本周推荐？',
-                content: (
-                  <Radio.Group value={algo} onChange={(e) => setAlgo(e.target.value)}>
-                    <Space direction="vertical">
-                      {STRATEGY_OPTIONS.map((o) => (
-                        <Radio key={o.code} value={o.code}>
-                          {o.label} <span style={{ color: 'var(--text-2)' }}>· {o.desc}</span>
-                        </Radio>
-                      ))}
-                    </Space>
-                  </Radio.Group>
-                ),
+                content: <StrategyPicker picked={pickedAlgo} />,
                 okText: '运行',
                 cancelText: '取消',
-                onOk: () =>
-                  withBusy(`strategy:${algo}`, async () => {
+                onOk: () => {
+                  const algo = pickedAlgo.current
+                  return withBusy(`strategy:${algo}`, async () => {
                     const label = STRATEGY_OPTIONS.find((o) => o.code === algo)?.label ?? algo
                     const r = await triggerRunStrategy(algo)
                     return { msg: `${label}完成：${r.week} 推荐 ${r.recommended} 只` }
-                  }),
+                  })
+                },
               })
             }
           >
