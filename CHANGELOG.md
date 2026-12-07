@@ -14,7 +14,14 @@
 - 部署：生产编排 `docker-compose.prod.yml` 把 `AUTH_SECRET` 传给 gateway（此前 `.env` 里配了也不生效，线上一直用默认密钥签发登录令牌）。
 - 配置：`.env.example` 补齐 `FEE_BPS`、`TUSHARE_QPS`、`INDUSTRY_CAP`、`MIN_LIST_DAYS`、`MIN_AVG_AMOUNT`、`GATEWAY_STATIC_DIR`，并注明 `BARS_SOURCE` 的代码默认值是 `eastmoney`。
 - 构建：Makefile 新增 `backend-fmt`、`backend-fmt-check`、`backend-lint`、`frontend-build`、`desktop-typecheck` 与一键检查 `make check`；`backend-test` 改为 `-p 1`（连库测试不能并行）；`make tools` 一并安装 staticcheck。
-- 持续集成：新增 `.github/workflows/ci.yml`，推送与合并请求时跑格式、vet、staticcheck、单元测试、前端构建与桌面版类型检查（不含连库测试——那部分用例依赖开发库里的真实数据，在空库上会失败）。
+- 备份：`scripts/db-backup.sh` 备份开发库并只保留最近 N 份，导出不完整的文件会被丢弃，容器停着时先启动它；`make db-backup` 改为调用它。
+- 持续集成：新增 `.github/workflows/ci.yml`，推送与合并请求时跑格式、vet、staticcheck、后端测试（带一个空的 PostgreSQL，连库测试一并运行）、前端构建与桌面版类型检查。两个工作流里的 actions 升级到当前最新主版本。
+- 测试：连库测试可以在空库上运行了——原先读开发库真实数据的 8 个用例，现在在库里没有交易日历 / 日线 / 股票时补一份最小的夹具；`TestBasicsPlanIgnoresFutureCalendar` 不再只在行情停在周五的日子才通过。
+- 修复：
+  - 桌面版流水线在 GitHub runner 上打包失败的三处问题：Linux 上生成图标时 Electron 因没有可用的 SUID 沙箱而中止；Windows 上直接 spawn `npm` 找不到 `npm.cmd`；macOS 的 runner 标签 `macos-14` 已不被支持。另外 electron-builder 在 CI 里会隐式发布、空的 `CSC_LINK` 会被当成证书路径，打包脚本里一并处理。
+  - 数据源尝试链上没有源实现某项能力时，报"没有可用的数据源实现该能力"而不是"全部处于冷却期"。
+  - Nginx 示例对登录 / 注册接口限流（每个 IP 每秒 2 次、突发 5 次）。
+  - 前端产物按用途拆成几个文件（原先是一个 2.4MB 的文件），第三方库可以长期缓存。
 - 文档：`docs/` 分区——技术文档在根、设计图在 `diagrams/`、课程交付物在 `course/`（目录里只有清单入库）；新增 `docs/README.md`（索引）与 `docs/auth.md`（登录与管理令牌）；README、`AGENTS.md`、`deploy.md` 里过时的描述按现状改正。
 - 清理：删除过期脚本 `scripts/verify_v3.sh`（9 月因子补齐时的一次性验证）与 `scripts/factors_resume.sh`（强制关闭 token 走逐股复权因子路径，与现行口径相反）；`.gitignore` 改为整目录忽略课程交付物，并覆盖 Office / Python 临时文件；新增 `.editorconfig`。
 
