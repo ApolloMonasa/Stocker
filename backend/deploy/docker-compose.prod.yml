@@ -63,6 +63,8 @@ services:
       <<: *common-env
       # 公网部署务必设置（.env 里 ADMIN_TOKEN=随机长串）——/admin 接口的令牌
       ADMIN_TOKEN: ${ADMIN_TOKEN:-}
+      # 登录令牌的签名密钥（.env 里 AUTH_SECRET=强随机串）；留空时沿用代码里的开发默认值
+      AUTH_SECRET: ${AUTH_SECRET:-stocker-dev-secret-change-me}
     ports:
       # 直接公网访问用 "${GATEWAY_PORT:-8080}:8080"；
       # 套 Nginx/Caddy 反向代理（推荐，见 docs/deploy.md）时只绑本机回环：

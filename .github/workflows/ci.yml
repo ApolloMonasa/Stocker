@@ -1,0 +1,67 @@
+# 持续集成：推送与合并请求时跑一遍离线可重复的检查——
+#   后端：gofmt、go vet、staticcheck、编译、单元测试
+#   前端与桌面版：前端构建（含 TypeScript 类型检查）、桌面版主进程类型检查
+#
+# 不跑连库测试：那部分用例读取开发库里的真实数据（交易日历、日线、已登记的策略），在空库上会失败，
+# 只能在配了 STOCKER_TEST_DATABASE_URL 的开发机上运行（make backend-test）。不设置该变量时它们自动跳过。
+# 不打包桌面版；安装包的构建、冒烟测试与发布见 desktop.yml。
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Backend
+    runs-on: ubuntu-24.04
+    env:
+      TZ: Asia/Shanghai
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
+      - name: 安装 staticcheck
+        run: go install honnef.co/go/tools/cmd/staticcheck@latest
+
+      - name: 格式、vet、staticcheck、编译
+        run: make backend-fmt-check backend-vet backend-lint backend-build
+
+      - name: 后端单元测试（不含连库测试）
+        run: make backend-test
+
+  web:
+    name: Frontend and desktop
+    runs-on: ubuntu-24.04
+    env:
+      # 只做类型检查，不需要下载 Electron 二进制
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            frontend/package-lock.json
+            desktop/package-lock.json
+
+      - run: npm ci --prefix frontend --no-audit --no-fund
+      - run: npm ci --prefix desktop --no-audit --no-fund
+
+      - name: 前端构建、桌面版类型检查
+        run: make frontend-build desktop-typecheck

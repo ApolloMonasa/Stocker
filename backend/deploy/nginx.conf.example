@@ -1,6 +1,6 @@
 # Stocker 反向代理示例（Nginx）：自有域名 + HTTPS
 # 用法：sudo cp nginx.conf.example /etc/nginx/sites-available/stocker.conf
-#       按注释替换域名后 ln -s 到 sites-enabled，再 certbot 签发证书（见 docs/deploy.md 第 6 节）
+#       按注释替换域名后 ln -s 到 sites-enabled，再 certbot 签发证书（见 docs/deploy.md「反向代理」一节）
 # 前提：docker-compose.prod.yml 已用 GATEWAY_BIND=127.0.0.1 启动（面板只监听本机回环）
 
 # HTTP → HTTPS 跳转（certbot 首签前先把 443 段注释掉、用 80 段的纯代理完成签发）

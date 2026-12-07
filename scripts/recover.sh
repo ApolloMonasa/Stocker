@@ -41,4 +41,3 @@ if ! ss -tln 2>/dev/null | grep -q ':5173'; then
 fi
 
 log "恢复完成：postgres(:5432) market-data(:9091) strategy(:9092) gateway(:8080) vite(:5173)"
-log "如需续跑因子补齐：scripts/factors_resume.sh（日志重定向到 /var/tmp）"

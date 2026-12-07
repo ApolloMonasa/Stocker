@@ -24,7 +24,11 @@ data/
 backups/
 .zcode/
 
-# 课程汇报/契约文档（二进制，按需手动 git add -f 单独发布）
-docs/*.pptx
-docs/*.docx
-docs/*.png
+# 课程交付物（二进制，默认不入库；要发布某个文件时手动 git add -f，清单见 docs/course/README.md）
+docs/course/*
+!docs/course/README.md
+
+# Office 与 Python 的临时文件
+.~lock.*#
+~$*
+__pycache__/
