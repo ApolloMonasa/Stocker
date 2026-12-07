@@ -4,15 +4,20 @@ import {
   ExperimentOutlined,
   FundOutlined,
   MoonOutlined,
+  RiseOutlined,
+  StockOutlined,
   SunOutlined,
 } from '@ant-design/icons'
 import { Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useTheme } from '../theme/ThemeContext'
+import AuthMenu from './AuthMenu'
 
 const { Sider, Header, Content } = Layout
 
 const menuItems = [
-  { key: '/', icon: <FundOutlined />, label: '本周推荐' },
+  { key: '/', icon: <FundOutlined />, label: '选股策略推荐' },
+  { key: '/etf', icon: <RiseOutlined />, label: 'ETF 策略' },
+  { key: '/limit-up', icon: <StockOutlined />, label: '涨停监测' },
   { key: '/backtest', icon: <ExperimentOutlined />, label: '策略回测' },
   { key: '/status', icon: <DashboardOutlined />, label: '运行状态' },
 ]
@@ -37,7 +42,7 @@ export default function AppLayout() {
             Stocker
           </Typography.Title>
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            A 股量化面板 · 周度推荐
+            A 股量化面板 · 多策略
           </Typography.Text>
         </div>
         <Menu
@@ -63,6 +68,7 @@ export default function AppLayout() {
           <Tag color={isDark ? 'purple' : 'geekblue'} bordered={false}>
             个人版 · 仅作研究参考
           </Tag>
+          <AuthMenu />
           <Tooltip title={isDark ? '切换到浅色模式' : '切换到深色模式'}>
             <Button
               type="text"

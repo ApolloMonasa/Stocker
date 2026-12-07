@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Button, Card, Col, Drawer, Empty, Progress, Row, Space, Statistic, Table, Tag, Typography } from 'antd'
+import { Alert, Button, Card, Col, Drawer, Empty, Progress, Row, Select, Space, Statistic, Table, Tag, Typography } from 'antd'
 import { DownloadOutlined, ReloadOutlined } from '@ant-design/icons'
 import { useQuery } from '@tanstack/react-query'
 import type { ColumnsType } from 'antd/es/table'
@@ -9,23 +9,54 @@ import {
   fetchPerformance,
   fetchRecommendations,
 } from '../api/client'
-import { FACTOR_LABELS, STRATEGY_OPTIONS, type Recommendation } from '../api/types'
-import { exportRecommendationsCSV } from '../utils/csv'
-import { fmtPct, fmtPrice, pctColor } from '../utils/format'
+import RiskNote from '../components/RiskNote'
+import { basicsProgressText, isPickStrategy, useStrategies } from '../api/strategies'
+import { FACTOR_LABELS, type Recommendation, type StrategyInfo } from '../api/types'
+import { exportRecommendationsCSV, type FactorColumn } from '../utils/csv'
+import { fmtMetric, fmtPct, fmtPrice, pctColor } from '../utils/format'
 import PortfolioOptimizer from '../components/PortfolioOptimizer'
+
+const LAST_STRATEGY_KEY = 'stocker-last-strategy'
+
+const REBALANCE_LABEL: Record<string, string> = {
+  weekly: '每周调仓',
+  monthly: '每月调仓（月末选股）',
+  daily: '每日',
+}
+
+// 把一条推荐的 factors 数组转成 {key: value}，取不到返回 undefined
+function factorMap(r: Recommendation): Record<string, number> {
+  const m: Record<string, number> = {}
+  for (const f of r.factors ?? []) m[f.name] = f.score
+  return m
+}
 
 export default function RecommendationsPage() {
   const [week, setWeek] = useState<string | undefined>(undefined)
-  const [strategy, setStrategy] = useState<string>('multi_factor')
+  const [strategy, setStrategy] = useState<string>(
+    () => localStorage.getItem(LAST_STRATEGY_KEY) || 'multi_factor',
+  )
   const [drawerStock, setDrawerStock] = useState<Recommendation | null>(null)
   const [selectedCodes, setSelectedCodes] = useState<string[]>([])
+
+  const strategies = useStrategies()
+  // 当前策略的定义；注册表还没返回、或本地库里没有这个策略时为 undefined（按多因子口径展示）
+  const def: StrategyInfo | undefined = strategies.byCode(strategy)
+  const isPick = isPickStrategy(def)
+  const primary = def?.metrics?.find((m) => m.key === def.primary)
+
+  // 切换策略时记住上次选择，下次打开直接回到该策略
+  useEffect(() => {
+    localStorage.setItem(LAST_STRATEGY_KEY, strategy)
+  }, [strategy])
 
   const { data: meta } = useQuery({ queryKey: ['meta'], queryFn: fetchMeta })
   const recQuery = useQuery({
     queryKey: ['recommendations', week, strategy],
     queryFn: () => fetchRecommendations(week, strategy),
   })
-  const perfQuery = useQuery({ queryKey: ['performance'], queryFn: fetchPerformance })
+  // 历史周胜率按策略统计（不同策略的推荐各自独立）
+  const perfQuery = useQuery({ queryKey: ['performance', strategy], queryFn: () => fetchPerformance(strategy) })
 
   const recs = useMemo(() => recQuery.data?.recommendations ?? [], [recQuery.data])
   const currentWeek = recQuery.data?.week ?? meta?.week ?? '—'
@@ -41,6 +72,9 @@ export default function RecommendationsPage() {
   const avgRet = tracked.length
     ? tracked.reduce((s, r) => s + (r.ret_to_date ?? 0), 0) / tracked.length
     : NaN
+  const winRate = perfQuery.data?.overall_win_rate_week
+
+  const metricOf = (r: Recommendation, key?: string) => (key ? factorMap(r)[key] : undefined)
 
   const columns: ColumnsType<Recommendation> = [
     {
@@ -57,22 +91,42 @@ export default function RecommendationsPage() {
       ellipsis: true,
       responsive: ['lg'],
     },
-    {
-      title: strategy === 'multi_factor' ? '综合分' : '上涨概率',
-      dataIndex: 'score',
-      width: 140,
-      sorter: (a, b) => a.score - b.score,
-      defaultSortOrder: 'descend',
-      render: (v: number) => (
-        <Progress
-          percent={Math.round(v * 100)}
-          size="small"
-          showInfo={false}
-          strokeColor='var(--primary)'
-          style={{ width: 80, marginBottom: 0 }}
-        />
-      ),
-    },
+    isPick
+      ? {
+          // 社区选股 / 红利策略：排序依据是原始指标，列表直接展示主指标
+          title: primary?.label ?? '排名',
+          dataIndex: 'score',
+          width: 140,
+          sorter: (a, b) => (metricOf(a, 'rank') ?? 99) - (metricOf(b, 'rank') ?? 99),
+          defaultSortOrder: 'ascend' as const,
+          render: (_: number, r) => {
+            const v = metricOf(r, def?.primary)
+            return (
+              <span>
+                <Typography.Text type="secondary" style={{ fontSize: 12, marginRight: 6 }}>
+                  第 {metricOf(r, 'rank') ?? '—'} 名
+                </Typography.Text>
+                {fmtMetric(v, primary?.unit)}
+              </span>
+            )
+          },
+        }
+      : {
+          title: def?.category === 'ml' ? '上涨概率' : '综合分',
+          dataIndex: 'score',
+          width: 140,
+          sorter: (a, b) => a.score - b.score,
+          defaultSortOrder: 'descend' as const,
+          render: (v: number) => (
+            <Progress
+              percent={Math.round(v * 100)}
+              size="small"
+              showInfo={false}
+              strokeColor='var(--primary)'
+              style={{ width: 80, marginBottom: 0 }}
+            />
+          ),
+        },
     {
       title: '推荐价',
       dataIndex: 'price_at_rec',
@@ -102,7 +156,7 @@ export default function RecommendationsPage() {
       render: (v: number, r) => (r.tracked ? <span style={{ color: pctColor(v) }}>{fmtPct(v)}</span> : '—'),
     },
     {
-      title: '因子',
+      title: '指标',
       width: 70,
       render: (_, r) => (
         <Button type="link" size="small" onClick={() => setDrawerStock(r)}>
@@ -112,10 +166,52 @@ export default function RecommendationsPage() {
     },
   ]
 
+  const factorCols: FactorColumn[] =
+    isPick && def?.metrics ? def.metrics.map((m) => ({ key: m.key, label: m.label })) : []
+
   return (
     <Row gutter={[16, 16]}>
       <Col span={24}>
         <Card>
+          <Space wrap size="middle" style={{ marginBottom: 12 }}>
+            <span>策略：</span>
+            <Select<string>
+              value={strategy}
+              onChange={setStrategy}
+              showSearch
+              optionFilterProp="label"
+              style={{ minWidth: 220 }}
+              options={strategies.stockGroups.map((g) => ({
+                label: g.label,
+                options: g.items.map((s) => ({ value: s.code, label: s.name })),
+              }))}
+              notFoundContent="注册表未加载"
+            />
+            {def && (
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                <Tag bordered={false}>{REBALANCE_LABEL[def.rebalance] ?? def.rebalance}</Tag>
+                {def.rule}
+                {def.source ? `（来源：${def.source}）` : ''}
+              </Typography.Text>
+            )}
+          </Space>
+          <RiskNote risk={def?.risk} />
+          {/* 依赖每日指标的策略：数据没到位、或历史决策日还没补齐时说明进度（补齐后不再打扰） */}
+          {def?.needs_basics && (!def.basics_ready || (strategies.basics?.candidates ?? 0) > (strategies.basics?.have ?? 0)) && (
+            <Alert
+              type={def.basics_ready ? 'info' : 'warning'}
+              showIcon
+              style={{ marginBottom: 12 }}
+              message={
+                def.basics_ready
+                  ? `每日指标：最新截面 ${strategies.basics?.latest || '—'}，历史决策日已补 ${
+                      strategies.basics?.have ?? 0
+                    } / ${strategies.basics?.candidates ?? 0} 期`
+                  : '该策略依赖每日指标（股息率 / 市值），库里还没有这份数据'
+              }
+              description={basicsProgressText(strategies.basics, def.basics_ready)}
+            />
+          )}
           <Row gutter={16}>
             <Col xs={12} md={6}>
               <Statistic title="推荐周期" value={currentWeek} />
@@ -133,7 +229,7 @@ export default function RecommendationsPage() {
             <Col xs={12} md={6}>
               <Statistic
                 title="历史周胜率"
-                value={Number.isNaN(perfQuery.data?.overall_win_rate_week ?? NaN) ? '—' : `${((perfQuery.data?.overall_win_rate_week ?? 0) * 100).toFixed(1)}%`}
+                value={Number.isNaN(winRate ?? NaN) ? '—' : `${((winRate ?? 0) * 100).toFixed(1)}%`}
               />
             </Col>
           </Row>
@@ -145,11 +241,9 @@ export default function RecommendationsPage() {
           title={
             <Space>
               <span>推荐列表</span>
-              {STRATEGY_OPTIONS.map((o) => (
-                <Tag.CheckableTag key={o.code} checked={strategy === o.code} onChange={() => setStrategy(o.code)}>
-                  {o.label}
-                </Tag.CheckableTag>
-              ))}
+              <Typography.Text type="secondary" style={{ fontSize: 12, fontWeight: 400 }}>
+                {strategies.nameOf(strategy)}
+              </Typography.Text>
             </Space>
           }
           extra={
@@ -180,7 +274,9 @@ export default function RecommendationsPage() {
                 ghost
                 icon={<DownloadOutlined />}
                 disabled={recs.length === 0}
-                onClick={() => exportRecommendationsCSV(currentWeek, recs)}
+                onClick={() =>
+                  exportRecommendationsCSV(currentWeek, recs, factorCols, isPick ? '排名' : undefined, isPick)
+                }
               >
                 导出 CSV
               </Button>
@@ -199,7 +295,13 @@ export default function RecommendationsPage() {
             locale={{
               emptyText: (
                 <Empty
-                  description="暂无推荐。先在「运行状态」页完成数据同步，再点击「运行策略」"
+                  description={
+                    def?.needs_basics && !def.basics_ready
+                      ? '暂无推荐：等每日指标截面到位后才能选股（见上方说明）'
+                      : def?.rebalance === 'monthly'
+                        ? '该策略按月调仓，只在每月最后一个交易日生成。可到「运行状态」页点击「运行策略」生成当期'
+                        : '暂无推荐。先在「运行状态」页完成数据同步，再点击「运行策略」'
+                  }
                   image={Empty.PRESENTED_IMAGE_SIMPLE}
                 />
               ),
@@ -215,28 +317,43 @@ export default function RecommendationsPage() {
       </Col>
 
       <Drawer
-        title={drawerStock ? `${drawerStock.stock_name}（${drawerStock.stock_code}）因子明细` : ''}
+        title={drawerStock ? `${drawerStock.stock_name}（${drawerStock.stock_code}）${isPick ? '指标明细' : '因子明细'}` : ''}
         placement="right"
         width={360}
         open={!!drawerStock}
         onClose={() => setDrawerStock(null)}
       >
-        {drawerStock && (
+        {drawerStock && isPick ? (
           <Space direction="vertical" style={{ width: '100%' }} size="middle">
-            {(drawerStock.factors ?? []).map((f) => (
-              <div key={f.name}>
-                <Typography.Text type="secondary">{FACTOR_LABELS[f.name] ?? f.name}</Typography.Text>
-                <Progress
-                  percent={Math.round(f.score * 100)}
-                  strokeColor={f.score >= 0.7 ? 'var(--primary)' : 'var(--glass-bg-strong)'}
-                  format={(p) => `${p}`}
-                />
+            {(def?.metrics ?? []).map((m) => (
+              <div key={m.key} style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <Typography.Text type="secondary">{m.label}</Typography.Text>
+                <Typography.Text strong>{fmtMetric(factorMap(drawerStock)[m.key], m.unit)}</Typography.Text>
               </div>
             ))}
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              分值为该股在行业内该因子的分位（0~100），越高越好。合成权重见策略配置。
+              指标按决策日可知数据计算（财务按公告日对齐），排序规则见策略说明。
+              {def?.risk ? ` 风险提示：${def.risk}` : ''}
             </Typography.Text>
           </Space>
+        ) : (
+          drawerStock && (
+            <Space direction="vertical" style={{ width: '100%' }} size="middle">
+              {(drawerStock.factors ?? []).map((f) => (
+                <div key={f.name}>
+                  <Typography.Text type="secondary">{FACTOR_LABELS[f.name] ?? f.name}</Typography.Text>
+                  <Progress
+                    percent={Math.round(f.score * 100)}
+                    strokeColor={f.score >= 0.7 ? 'var(--primary)' : 'var(--glass-bg-strong)'}
+                    format={(p) => `${p}`}
+                  />
+                </div>
+              ))}
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                分值为该股在行业内该因子的分位（0~100），越高越好。合成权重见策略配置。
+              </Typography.Text>
+            </Space>
+          )
         )}
       </Drawer>
     </Row>

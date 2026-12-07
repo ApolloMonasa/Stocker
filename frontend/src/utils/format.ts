@@ -26,3 +26,21 @@ export function fmtAmountYi(v?: number | null): string {
   if (v == null || Number.isNaN(v)) return '—'
   return `${(v / 1e8).toFixed(2)} 亿`
 }
+
+/** 策略明细里的原始指标：按单位格式化（ "%" 百分数、"亿" 亿元、"rank" 名次，其余两位小数）。 */
+export function fmtMetric(v: number | null | undefined, unit?: string): string {
+  if (v == null || Number.isNaN(v)) return '—'
+  if (unit === 'rank') return `第 ${v} 名`
+  if (unit === '%') return `${v.toFixed(2)}%`
+  if (unit === '亿') return `${v.toFixed(1)} 亿`
+  if (unit === '日') return `${v} 日`
+  return Number.isInteger(v) ? String(v) : v.toFixed(3)
+}
+
+/** 成交额 / 市值：亿元口径的金额 */
+export function fmtAmountWan(v?: number | null): string {
+  if (v == null || Number.isNaN(v)) return '—'
+  if (Math.abs(v) >= 1e8) return `${(v / 1e8).toFixed(2)} 亿`
+  if (Math.abs(v) >= 1e4) return `${(v / 1e4).toFixed(0)} 万`
+  return v.toFixed(0)
+}
