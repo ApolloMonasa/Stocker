@@ -16,13 +16,16 @@ const OUT_DIR = path.join(DESKTOP_DIR, 'resources', 'web')
 
 const log = (...args) => console.log('[web]', ...args)
 
+// Windows 上 npm 是 npm.cmd：不经 shell 直接 spawn 找不到它（ENOENT），必须由 cmd.exe 来解析
+const npm = (args) => execFileSync('npm', args, { cwd: FRONTEND_DIR, stdio: 'inherit', shell: process.platform === 'win32' })
+
 if (!process.env.STOCKER_SKIP_WEB_BUILD) {
   if (!existsSync(path.join(FRONTEND_DIR, 'node_modules'))) {
     log('安装前端依赖（npm ci）')
-    execFileSync('npm', ['ci', '--no-audit', '--no-fund'], { cwd: FRONTEND_DIR, stdio: 'inherit' })
+    npm(['ci', '--no-audit', '--no-fund'])
   }
   log('构建前端（npm run build）')
-  execFileSync('npm', ['run', 'build'], { cwd: FRONTEND_DIR, stdio: 'inherit' })
+  npm(['run', 'build'])
 }
 if (!existsSync(path.join(DIST_DIR, 'index.html'))) {
   throw new Error(`前端产物不存在：${DIST_DIR}\n请先去掉 STOCKER_SKIP_WEB_BUILD 后重试`)

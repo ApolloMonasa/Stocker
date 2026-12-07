@@ -62,6 +62,9 @@ function exec(cmd, args, opts = {}) {
   return execFileSync(cmd, args, { stdio: ['ignore', 'pipe', 'inherit'], maxBuffer: 64 << 20, ...opts })
 }
 
+// npm 在 Windows 上是 npm.cmd，要经 shell 启动才找得到（go、tar 是可执行文件，不受影响）
+const npm = (args, opts) => exec('npm', args, { shell: process.platform === 'win32', ...opts })
+
 // ---------- 下载与解压 ----------
 
 async function fetchWithRetry(url, attempts = 4) {
@@ -88,7 +91,7 @@ async function ensurePgNative(pkg) {
 
   let tarball = `https://registry.npmjs.org/${pkg.name}/-/${pkg.file}-${PG_VERSION}.tgz`
   try {
-    tarball = JSON.parse(exec('npm', ['view', `${pkg.name}@${PG_VERSION}`, 'dist.tarball', '--json']).toString().trim())
+    tarball = JSON.parse(npm(['view', `${pkg.name}@${PG_VERSION}`, 'dist.tarball', '--json']).toString().trim())
   } catch {
     log('npm view 失败，回退到官方 registry 地址')
   }

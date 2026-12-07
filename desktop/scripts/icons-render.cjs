@@ -1,5 +1,7 @@
 // 由 icons.mjs 以 Electron 调起：用渲染进程把 SVG 栅格化成各尺寸的 PNG（data URL）。
-// 入参（argv[2]）是 JSON 文件 { svg, sizes }，结果（{ 尺寸: data URL }）写入 argv[3] 指定的 JSON 文件。
+// 入参是 JSON 文件 { svg, sizes }，结果（{ 尺寸: data URL }）写入指定的 JSON 文件：取命令行的最后两个参数。
+// 不能按下标取（argv[2] / argv[3]）：启动参数里可能带有 Chromium 开关（icons.mjs 在 Linux 上会加 --no-sandbox 之类），
+// 开关排在脚本路径前面，下标就错了。
 // 用 canvas 而不是窗口截图，避免透明通道与窗口合成器带来的差异。
 const { app, BrowserWindow } = require('electron')
 const fs = require('node:fs')
@@ -7,7 +9,8 @@ const fs = require('node:fs')
 app.disableHardwareAcceleration()
 
 app.whenReady().then(async () => {
-  const { svg, sizes } = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'))
+  const [inputFile, outputFile] = process.argv.slice(-2)
+  const { svg, sizes } = JSON.parse(fs.readFileSync(inputFile, 'utf8'))
   const win = new BrowserWindow({ show: false, width: 8, height: 8 })
   let images
   try {
@@ -34,7 +37,7 @@ app.whenReady().then(async () => {
   } finally {
     win.destroy()
   }
-  fs.writeFileSync(process.argv[3], JSON.stringify(images))
+  fs.writeFileSync(outputFile, JSON.stringify(images))
   app.exit(0)
 }).catch((err) => {
   console.error(err)

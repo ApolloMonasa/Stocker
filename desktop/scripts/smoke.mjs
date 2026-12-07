@@ -6,7 +6,7 @@
 //   node scripts/smoke.mjs --app release/linux-unpacked/stocker   # 打包后的可执行文件
 //
 // 环境变量：
-//   STOCKER_SMOKE_HEADLESS=1   Linux 无显示环境：追加 --ozone-platform=headless
+//   STOCKER_SMOKE_HEADLESS=1   Linux 无显示环境（CI / 容器）：追加 --ozone-platform=headless，并关掉沙箱
 import { spawn, execFileSync } from 'node:child_process'
 import fs from 'node:fs/promises'
 import { existsSync } from 'node:fs'
@@ -23,7 +23,10 @@ const log = (...parts) => console.log('[smoke]', ...parts)
 
 function launch(userData, report) {
   const common = [`--user-data-dir=${userData}`, `--smoke-report=${report}`]
-  if (process.platform === 'linux' && process.env.STOCKER_SMOKE_HEADLESS) common.push('--ozone-platform=headless', '--disable-gpu')
+  if (process.platform === 'linux' && process.env.STOCKER_SMOKE_HEADLESS) {
+    // 这类环境里也没有可用的 SUID 沙箱：不关掉的话 Chromium 一启动就中止，到不了页面
+    common.push('--ozone-platform=headless', '--disable-gpu', '--no-sandbox')
+  }
   if (appArg) return spawn(path.resolve(DESKTOP_DIR, appArg), common, { stdio: ['ignore', 'pipe', 'pipe'] })
   return spawn(process.execPath, [path.join(DESKTOP_DIR, 'node_modules', 'electron', 'cli.js'), '.', ...common], {
     cwd: DESKTOP_DIR,

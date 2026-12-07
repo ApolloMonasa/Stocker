@@ -41,8 +41,10 @@ jobs:
             platform: linux
             app: release/linux-unpacked/Stocker
             headless: '1'
+          # macOS 标签会随 GitHub 下线旧镜像而失效（macos-14 已不再支持），当前可用的是 macos-15 / macos-26，见
+          # https://github.com/actions/runner-images#available-images
           - name: macOS (Apple Silicon / Intel)
-            os: macos-14
+            os: macos-15
             platform: mac
             app: release/mac-arm64/Stocker.app/Contents/MacOS/Stocker
     runs-on: ${{ matrix.os }}

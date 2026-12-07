@@ -20,8 +20,16 @@ const electron = path.join(DESKTOP_DIR, 'node_modules', 'electron', 'cli.js')
 // 在 Electron 里跑过这个脚本时环境带有 ELECTRON_RUN_AS_NODE，必须去掉，否则子进程不会以 Electron 方式启动
 const env = { ...process.env }
 delete env.ELECTRON_RUN_AS_NODE
+// Linux 上 Electron 要有可用的沙箱与显示服务：CI / 容器里通常两者都没有——没有 setuid 沙箱时 Chromium 一启动就中止，
+// 没有显示服务时连不上 Wayland / X。这一步只渲染仓库自己的 SVG，关掉沙箱没有安全代价；没有显示服务时走无显示模式。
+// 开关必须排在脚本路径前面，icons-render.cjs 取参数时考虑到了这一点。
+const switches = []
+if (process.platform === 'linux') {
+  switches.push('--no-sandbox')
+  if (!process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) switches.push('--ozone-platform=headless')
+}
 try {
-  execFileSync(process.execPath, [electron, path.join(DESKTOP_DIR, 'scripts', 'icons-render.cjs'), input, output], { stdio: 'inherit', env })
+  execFileSync(process.execPath, [electron, ...switches, path.join(DESKTOP_DIR, 'scripts', 'icons-render.cjs'), input, output], { stdio: 'inherit', env })
   var images = JSON.parse(fs.readFileSync(output, 'utf8'))
 } finally {
   fs.rmSync(workDir, { recursive: true, force: true })
