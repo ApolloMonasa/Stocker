@@ -50,7 +50,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       STOCKER_SMOKE_HEADLESS: ${{ matrix.headless || '' }}
-      # 有 Secrets 才会被赋值；没有时为空字符串，electron-builder 跳过签名
+      # 有 Secrets 才会被赋值；没有时是空字符串，scripts/dist.mjs 会把空值删掉，electron-builder 才会跳过签名
+      # （空的 CSC_LINK 会被它当成证书路径去解析，macOS 上曾因此打包失败）
       CSC_LINK: ${{ secrets.CSC_LINK }}
       CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
       APPLE_ID: ${{ secrets.APPLE_ID }}

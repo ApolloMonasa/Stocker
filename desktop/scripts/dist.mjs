@@ -27,6 +27,12 @@ const DESKTOP_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 const RELEASE_DIR = path.join(DESKTOP_DIR, 'release')
 const BUILDER_CLI = path.join(DESKTOP_DIR, 'node_modules', 'electron-builder', 'cli.js')
 
+// CI 里没有配置签名 Secrets 时，这些变量是空字符串。electron-builder 把空的 CSC_LINK 当成"给了证书"去解析
+// （按相对路径落到项目目录上，报 "not a file"），所以值为空的变量一律删掉，等同于没设置。
+for (const name of ['CSC_LINK', 'CSC_KEY_PASSWORD', 'WIN_CSC_LINK', 'WIN_CSC_KEY_PASSWORD', 'APPLE_ID', 'APPLE_APP_SPECIFIC_PASSWORD', 'APPLE_TEAM_ID']) {
+  if (process.env[name] === '') delete process.env[name]
+}
+
 // 各平台需要准备的后端资源目录、electron-builder 的目标，以及该平台产物在 release/ 下的文件名特征
 // （每次只清理本次要构建的平台，便于在不同环境里分平台构建后汇总到同一个 release/）
 const PLATFORMS = {
@@ -100,6 +106,9 @@ function assertWineForWindows(platform) {
 
 /** 运行 electron-builder：默认在本机，设置了 STOCKER_BUILDER_IMAGE 时放进容器。 */
 function runBuilder(args) {
+  // 发布由 .github/workflows/desktop.yml 的 Release 任务负责（上传 release/ 下的安装包）。不显式关掉的话，
+  // electron-builder 在 CI 里会"隐式发布"——自己另建一个 Release，与流水线重复。
+  args = [...args, '--publish', 'never']
   const image = process.env.STOCKER_BUILDER_IMAGE
   if (!image) {
     execFileSync(process.execPath, [BUILDER_CLI, ...args], { cwd: DESKTOP_DIR, stdio: 'inherit' })
