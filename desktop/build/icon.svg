@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- Stocker 应用图标源文件：蓝紫渐变圆角方块 + A 股红涨绿跌蜡烛 + 上行趋势线。
+       由 scripts/icons.mjs 栅格化为 png / ico / icns；启动页内联同一份图形。 -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4d6bfe"/>
+      <stop offset="1" stop-color="#a78bfa"/>
+    </linearGradient>
+    <linearGradient id="shine" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.26"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="up" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ff8a8a"/>
+      <stop offset="1" stop-color="#f5222d"/>
+    </linearGradient>
+    <linearGradient id="down" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#8be29a"/>
+      <stop offset="1" stop-color="#34b55a"/>
+    </linearGradient>
+  </defs>
+  <rect x="64" y="64" width="896" height="896" rx="224" fill="url(#bg)"/>
+  <rect x="64" y="64" width="896" height="896" rx="224" fill="url(#shine)"/>
+
+  <!-- 绿跌 -->
+  <rect x="252" y="540" width="16" height="270" rx="8" fill="#ffffff" opacity="0.92"/>
+  <rect x="216" y="590" width="88" height="170" rx="18" fill="url(#down)"/>
+  <!-- 红涨 -->
+  <rect x="462" y="410" width="16" height="300" rx="8" fill="#ffffff" opacity="0.92"/>
+  <rect x="426" y="460" width="88" height="200" rx="18" fill="url(#up)"/>
+  <!-- 红涨 -->
+  <rect x="672" y="270" width="16" height="320" rx="8" fill="#ffffff" opacity="0.92"/>
+  <rect x="636" y="320" width="88" height="220" rx="18" fill="url(#up)"/>
+
+  <path d="M190 700 L400 610 L610 470 L830 330" fill="none" stroke="#ffffff" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="830" cy="330" r="30" fill="#ffffff"/>
+</svg>

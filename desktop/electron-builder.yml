@@ -1,0 +1,117 @@
+# electron-builder 配置：Windows NSIS 安装包、Linux deb + rpm、macOS zip + dmg。
+# 运行时资源（Go 服务、内嵌 PostgreSQL、前端产物）由 scripts/prepare-*.mjs 放到 resources/ 下，再随包分发。
+# 完整说明见 docs/desktop.md。
+appId: com.stocker.desktop
+productName: Stocker
+# 可执行文件名三平台统一为 Stocker（否则 Linux 下取 package.json 的 name）
+executableName: Stocker
+copyright: Copyright © 2026 ApolloMonasa
+
+directories:
+  output: release
+  buildResources: build
+
+# 主进程只有编译产物，没有任何运行时 npm 依赖，安装包里不带 node_modules
+files:
+  - dist/**/*
+  - package.json
+extraResources:
+  - from: resources/web
+    to: web
+  - from: resources/build-info.json
+    to: build-info.json
+  - from: build/THIRD-PARTY-NOTICES.txt
+    to: legal/THIRD-PARTY-NOTICES.txt
+
+asar: true
+npmRebuild: false
+nodeGypRebuild: false
+afterPack: scripts/after-pack.cjs
+
+# 后端资源按目标平台分目录（prepare-backend.mjs 的输出：linux-x64 / darwin-arm64 / win32-x64 …）。
+# 注意不能用 ${platform} 选目录：它取的是"构建机"的 process.platform（在 Linux 上打 macOS 包也是 linux），
+# 只有 ${arch} 才是目标架构，所以按目标平台分开写；目录不存在时 electron-builder 会静默跳过，
+# 因此 afterPack 钩子里还有一道校验。
+mac:
+  extraResources:
+    - from: resources/darwin-${arch}
+      to: backend
+  category: public.app-category.finance
+  icon: build/icon.icns
+  target:
+    - zip
+    - dmg
+  # 只有提供了开发者证书时才会真正签名（CSC_LINK / CSC_KEY_PASSWORD）；没有证书时 afterPack 做 ad-hoc 签名
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  artifactName: ${productName}-${version}-${arch}-mac.${ext}
+
+win:
+  extraResources:
+    - from: resources/win32-${arch}
+      to: backend
+  icon: build/icon.ico
+  requestedExecutionLevel: asInvoker
+  target:
+    - nsis
+  artifactName: ${productName}-Setup-${version}.${ext}
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Stocker
+  # 卸载时保留数据库与配置，避免误删用户数据
+  deleteAppDataOnUninstall: false
+  installerLanguages:
+    - zh_CN
+    - en_US
+  language: "2052"
+
+linux:
+  extraResources:
+    - from: resources/linux-${arch}
+      to: backend
+  icon: build/icons
+  category: Finance
+  syncDesktopName: true
+  desktop:
+    entry:
+      Name: Stocker
+      Comment: A 股量化面板 · 周度推荐（仅作研究参考）
+      Categories: Office;Finance;
+  target:
+    - deb
+    - rpm
+  artifactName: ${productName}-${version}-${arch}.${ext}
+
+# 注意：一旦写了 depends，electron-builder 就不再追加它默认的 Electron 运行库依赖，
+# 所以下面是"Electron 默认依赖 + 内嵌 PostgreSQL 需要的 libstdc++（ICU 是 C++ 库；其余库发行包已自带）"。
+deb:
+  depends:
+    - libgtk-3-0
+    - libnotify4
+    - libnss3
+    - libxss1
+    - libxtst6
+    - xdg-utils
+    - libatspi2.0-0
+    - libuuid1
+    - libsecret-1-0
+    - libstdc++6
+
+rpm:
+  depends:
+    - gtk3
+    - libnotify
+    - nss
+    - libXScrnSaver
+    - (libXtst or libXtst6)
+    - xdg-utils
+    - at-spi2-core
+    - (libuuid or libuuid1)
+    - libstdc++

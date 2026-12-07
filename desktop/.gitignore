@@ -1,0 +1,13 @@
+node_modules/
+dist/
+release/
+
+# 构建期生成：后端资源（Go 服务 + 内嵌 PostgreSQL）、前端产物、下载缓存
+resources/
+.cache/
+
+# 图标由 build/icon.svg 生成（scripts/icons.mjs）
+build/icon.png
+build/icon.ico
+build/icon.icns
+build/icons/

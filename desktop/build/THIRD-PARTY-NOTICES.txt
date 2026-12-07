@@ -1,0 +1,58 @@
+Stocker 桌面版 —— 第三方组件声明
+==================================
+
+本应用随包分发下列第三方组件。各组件的版权归原作者所有，按其各自的开源许可条款使用；
+完整许可文本请参阅各项目的官方发布页面。
+
+Electron / Chromium / Node.js
+  许可：MIT（Electron、Node.js）、BSD 及其它（Chromium）
+  许可全文随应用分发：安装目录下的 LICENSE.electron.txt 与 LICENSES.chromium.html。
+
+Go 运行时与标准库，以及 gRPC、Gin、GORM、pgx 等编译进后端服务的 Go 模块
+  许可：BSD 3-Clause（Go 运行时，Copyright (c) 2009 The Go Authors）及各模块自身的许可（BSD / MIT 等）
+  清单见源码仓库 backend/go.mod。
+
+PostgreSQL 18.4（内嵌数据库；来源：npm 包 @embedded-postgres/*，
+其底层为 zonky embedded-postgres-binaries 的构建产物，按 Apache License 2.0 打包）
+  许可：PostgreSQL License，全文如下：
+
+    PostgreSQL Database Management System
+    (formerly known as Postgres, then as Postgres95)
+
+    Portions Copyright (c) 1996-2026, PostgreSQL Global Development Group
+
+    Portions Copyright (c) 1994, The Regents of the University of California
+
+    Permission to use, copy, modify, and distribute this software and its
+    documentation for any purpose, without fee, and without a written agreement
+    is hereby granted, provided that the above copyright notice and this
+    paragraph and the following two paragraphs appear in all copies.
+
+    IN NO EVENT SHALL THE UNIVERSITY OF CALIFORNIA BE LIABLE TO ANY PARTY FOR
+    DIRECT, INDIRECT, SPECIAL, INCIDENTAL, OR CONSEQUENTIAL DAMAGES, INCLUDING
+    LOST PROFITS, ARISING OUT OF THE USE OF THIS SOFTWARE AND ITS
+    DOCUMENTATION, EVEN IF THE UNIVERSITY OF CALIFORNIA HAS BEEN ADVISED OF
+    THE POSSIBILITY OF SUCH DAMAGE.
+
+    THE UNIVERSITY OF CALIFORNIA SPECIFICALLY DISCLAIMS ANY WARRANTIES,
+    INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY
+    AND FITNESS FOR A PARTICULAR PURPOSE.  THE SOFTWARE PROVIDED HEREUNDER IS
+    ON AN "AS IS" BASIS, AND THE UNIVERSITY OF CALIFORNIA HAS NO OBLIGATIONS
+    TO PROVIDE MAINTENANCE, SUPPORT, UPDATES, ENHANCEMENTS, OR MODIFICATIONS.
+
+PostgreSQL 发行包内附带的第三方库（随平台不同）
+  OpenSSL 3.x（libssl、libcrypto）            Apache License 2.0
+  ICU - International Components for Unicode  Unicode/ICU License（MIT 兼容）
+  libxml2                                    MIT License
+  MIT Kerberos（krb5，macOS）                 版权与许可声明（Kerberos 源码许可）
+  libedit（macOS）                           BSD 3-Clause License
+  zlib                                       zlib License
+  LZ4                                        BSD 2-Clause License
+  Zstandard                                  BSD 3-Clause / GPL v2 双许可，本应用按 BSD 3-Clause 使用
+  XZ Utils（liblzma，Linux）                  0BSD 类公有领域声明
+  OSSP uuid（Linux）                          BSD License
+
+Microsoft Visual C++ 2015-2022 运行库（仅 Windows：vcruntime140.dll、vcruntime140_1.dll、msvcp140.dll）
+  按 Microsoft Visual Studio「可再发行组件」条款随应用分发。
+
+构建工具（electron-builder、TypeScript 等）仅用于生成安装包，不随应用分发。

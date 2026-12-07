@@ -1,0 +1,120 @@
+# 桌面版打包流水线：在各自平台的原生环境里构建 Windows 安装包、Linux deb/rpm、macOS zip/dmg，
+# 并对打包产物做冒烟测试。推送 v* 标签时创建 GitHub Release 并附上全部安装包与 SHA256SUMS。
+#
+# 签名与公证都是可选的，通过仓库 Secrets 提供；不提供时产物不带签名：
+#   macOS   CSC_LINK（base64 的 .p12）、CSC_KEY_PASSWORD
+#           公证再提供 APPLE_ID、APPLE_APP_SPECIFIC_PASSWORD、APPLE_TEAM_ID（或 App Store Connect API 密钥三件套）
+#   Windows WIN_CSC_LINK、WIN_CSC_KEY_PASSWORD
+name: desktop
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+  pull_request:
+    paths:
+      - desktop/**
+      - backend/**
+      - frontend/**
+      - .github/workflows/desktop.yml
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write # 创建 Release
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows (x64)
+            os: windows-2022
+            platform: win
+            app: release/win-unpacked/Stocker.exe
+          - name: Linux (x64 / arm64)
+            os: ubuntu-24.04
+            platform: linux
+            app: release/linux-unpacked/Stocker
+            headless: '1'
+          - name: macOS (Apple Silicon / Intel)
+            os: macos-14
+            platform: mac
+            app: release/mac-arm64/Stocker.app/Contents/MacOS/Stocker
+    runs-on: ${{ matrix.os }}
+    env:
+      STOCKER_SMOKE_HEADLESS: ${{ matrix.headless || '' }}
+      # 有 Secrets 才会被赋值；没有时为空字符串，electron-builder 跳过签名
+      CSC_LINK: ${{ secrets.CSC_LINK }}
+      CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+      WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            desktop/package-lock.json
+            frontend/package-lock.json
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
+      - name: 安装依赖
+        run: |
+          npm ci --prefix frontend --no-audit --no-fund
+          npm ci --prefix desktop --no-audit --no-fund
+
+      - name: 打包
+        working-directory: desktop
+        run: npm run dist ${{ matrix.platform }}
+
+      # 用打包后的可执行文件真实启动一次：建库 → 起服务 → 渲染页面 → 调接口 → 退出
+      - name: 冒烟测试（打包产物）
+        working-directory: desktop
+        run: node scripts/smoke.mjs --app "${{ matrix.app }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stocker-${{ matrix.platform }}
+          path: desktop/release/*
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: stocker-*
+          path: release
+          merge-multiple: true
+
+      - name: 合并校验和
+        run: cat release/*/SHA256SUMS > release/SHA256SUMS.full && mv release/SHA256SUMS.full release/SHA256SUMS && rm -f release/*/SHA256SUMS
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release/*.exe
+            release/*.deb
+            release/*.rpm
+            release/*.zip
+            release/*.dmg
+            release/SHA256SUMS

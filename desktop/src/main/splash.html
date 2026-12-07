@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <!-- 启动页是随包分发的本地文件，脚本与样式全部内联 -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Stocker</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #08080d;
+        --text: #ececf1;
+        --text-2: rgba(236, 236, 241, 0.62);
+        --glass: rgba(255, 255, 255, 0.045);
+        --glass-border: rgba(255, 255, 255, 0.09);
+        --glass-highlight: rgba(255, 255, 255, 0.1);
+        --accent: #a78bfa;
+      }
+      @media (prefers-color-scheme: light) {
+        :root {
+          --bg: #f4f6fb;
+          --text: #1c2433;
+          --text-2: rgba(28, 36, 51, 0.6);
+          --glass: rgba(255, 255, 255, 0.6);
+          --glass-border: rgba(255, 255, 255, 0.85);
+          --glass-highlight: rgba(255, 255, 255, 0.95);
+          --accent: #4d6bfe;
+        }
+      }
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+      }
+      body {
+        display: grid;
+        place-items: center;
+        overflow: hidden;
+        background: var(--bg);
+        color: var(--text);
+        font-family: -apple-system, 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', 'Segoe UI', sans-serif;
+      }
+      /* 氛围光斑，与面板首页的玻璃拟态风格一致 */
+      .glow {
+        position: fixed;
+        border-radius: 50%;
+        filter: blur(90px);
+        opacity: 0.32;
+        pointer-events: none;
+      }
+      .glow-1 {
+        width: 520px;
+        height: 520px;
+        background: #4d6bfe;
+        top: -160px;
+        left: -120px;
+      }
+      .glow-2 {
+        width: 460px;
+        height: 460px;
+        background: #a78bfa;
+        right: -100px;
+        bottom: -180px;
+      }
+      .card {
+        position: relative;
+        box-sizing: border-box;
+        width: min(480px, calc(100vw - 48px));
+        padding: 36px 32px 28px;
+        border-radius: 24px;
+        border: 1px solid var(--glass-border);
+        background: var(--glass);
+        box-shadow: 0 24px 64px rgba(0, 0, 0, 0.25), inset 0 1px 0 var(--glass-highlight);
+        backdrop-filter: blur(20px) saturate(150%);
+        text-align: center;
+      }
+      .logo {
+        display: block;
+        width: 88px;
+        height: 88px;
+        margin: 0 auto 16px;
+        border-radius: 22px;
+        box-shadow: 0 12px 32px rgba(77, 107, 254, 0.35);
+      }
+      h1 {
+        margin: 0 0 4px;
+        font-size: 24px;
+        letter-spacing: 0.5px;
+      }
+      .sub {
+        margin-bottom: 24px;
+        color: var(--text-2);
+        font-size: 13px;
+      }
+      .status {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+        min-height: 24px;
+        font-size: 14px;
+      }
+      .spinner {
+        width: 16px;
+        height: 16px;
+        border: 2px solid var(--accent);
+        border-right-color: transparent;
+        border-radius: 50%;
+        animation: spin 0.8s linear infinite;
+      }
+      @keyframes spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .spinner {
+          animation-duration: 3s;
+        }
+      }
+      .error {
+        display: none;
+        text-align: left;
+      }
+      .error.show {
+        display: block;
+      }
+      .error-title {
+        text-align: center;
+        font-size: 15px;
+        font-weight: 600;
+      }
+      .detail {
+        box-sizing: border-box;
+        max-height: 220px;
+        overflow: auto;
+        margin: 12px 0 0;
+        padding: 12px 14px;
+        border-radius: 12px;
+        background: rgba(0, 0, 0, 0.28);
+        color: #ececf1;
+        font: 12px/1.6 ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+        white-space: pre-wrap;
+        word-break: break-word;
+      }
+      .hint {
+        margin: 12px 0 0;
+        font-size: 13px;
+        line-height: 1.7;
+        white-space: pre-wrap;
+      }
+      .hint:empty {
+        display: none;
+      }
+      .actions {
+        display: none;
+        gap: 10px;
+        justify-content: center;
+        margin-top: 20px;
+      }
+      .error.show + .actions {
+        display: flex;
+      }
+      button {
+        appearance: none;
+        padding: 8px 16px;
+        border: 1px solid transparent;
+        border-radius: 10px;
+        background: var(--accent);
+        color: #fff;
+        font-size: 14px;
+        cursor: pointer;
+      }
+      button:hover {
+        filter: brightness(1.08);
+      }
+      button.ghost {
+        border-color: var(--glass-border);
+        background: transparent;
+        color: var(--text);
+      }
+      .version {
+        margin-top: 18px;
+        color: var(--text-2);
+        font-size: 12px;
+      }
+      .version:empty {
+        display: none;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="glow glow-1"></div>
+    <div class="glow glow-2"></div>
+    <main class="card">
+      <svg class="logo" viewBox="0 0 1024 1024" aria-hidden="true">
+        <defs>
+          <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stop-color="#4d6bfe" />
+            <stop offset="1" stop-color="#a78bfa" />
+          </linearGradient>
+          <linearGradient id="shine" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#ffffff" stop-opacity="0.26" />
+            <stop offset="1" stop-color="#ffffff" stop-opacity="0" />
+          </linearGradient>
+          <linearGradient id="up" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#ff8a8a" />
+            <stop offset="1" stop-color="#f5222d" />
+          </linearGradient>
+          <linearGradient id="down" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#8be29a" />
+            <stop offset="1" stop-color="#34b55a" />
+          </linearGradient>
+        </defs>
+        <rect x="64" y="64" width="896" height="896" rx="224" fill="url(#bg)" />
+        <rect x="64" y="64" width="896" height="896" rx="224" fill="url(#shine)" />
+        <rect x="252" y="540" width="16" height="270" rx="8" fill="#ffffff" opacity="0.92" />
+        <rect x="216" y="590" width="88" height="170" rx="18" fill="url(#down)" />
+        <rect x="462" y="410" width="16" height="300" rx="8" fill="#ffffff" opacity="0.92" />
+        <rect x="426" y="460" width="88" height="200" rx="18" fill="url(#up)" />
+        <rect x="672" y="270" width="16" height="320" rx="8" fill="#ffffff" opacity="0.92" />
+        <rect x="636" y="320" width="88" height="220" rx="18" fill="url(#up)" />
+        <path d="M190 700 L400 610 L610 470 L830 330" fill="none" stroke="#ffffff" stroke-width="26" stroke-linecap="round" stroke-linejoin="round" />
+        <circle cx="830" cy="330" r="30" fill="#ffffff" />
+      </svg>
+      <h1>Stocker</h1>
+      <div class="sub">A 股量化面板 · 周度推荐</div>
+
+      <div id="status" class="status"><span class="spinner"></span><span id="message">正在准备…</span></div>
+
+      <div id="error" class="error">
+        <div class="error-title">本地服务启动失败</div>
+        <pre id="detail" class="detail"></pre>
+        <p id="hint" class="hint"></p>
+      </div>
+      <div class="actions">
+        <button id="retry" type="button">重试</button>
+        <button id="logs" type="button" class="ghost">打开日志目录</button>
+        <button id="quit" type="button" class="ghost">退出</button>
+      </div>
+
+      <div id="version" class="version"></div>
+    </main>
+    <script>
+      ;(() => {
+        const api = window.stocker
+        const $ = (id) => document.getElementById(id)
+
+        $('version').textContent = api.version ? `桌面版 ${api.version}` : ''
+
+        const render = (state) => {
+          if (state.step === 'failed') {
+            $('status').style.display = 'none'
+            $('error').classList.add('show')
+            // 只按纯文本写入，报错内容不会被当成标记解析
+            $('detail').textContent = state.message || '未知错误'
+            $('hint').textContent = state.hint || ''
+          } else {
+            $('message').textContent = state.message
+          }
+        }
+        // 启动可能早于本页加载完成：先用同步接口取当前状态，再订阅后续进度
+        render(api.bootState())
+        api.onBootProgress(render)
+
+        $('retry').onclick = () => {
+          $('error').classList.remove('show')
+          $('status').style.display = ''
+          $('message').textContent = '正在重新启动…'
+          api.retry()
+        }
+        $('logs').onclick = () => api.open('logs')
+        $('quit').onclick = () => api.quit()
+      })()
+    </script>
+  </body>
+</html>

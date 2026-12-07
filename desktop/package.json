@@ -1,0 +1,26 @@
+{
+  "name": "stocker-desktop",
+  "private": true,
+  "version": "1.1.2",
+  "description": "A 股量化面板 · 周度推荐（仅作研究参考）",
+  "author": "ApolloMonasa <2784761245@qq.com>",
+  "license": "MIT",
+  "homepage": "https://github.com/ApolloMonasa/Stocker",
+  "main": "dist/main/main.js",
+  "desktopName": "stocker.desktop",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "build": "node scripts/build-main.mjs",
+    "prepare:web": "node scripts/prepare-web.mjs",
+    "prepare:backend": "node scripts/prepare-backend.mjs",
+    "fetch:vcredist": "node scripts/fetch-vcredist.mjs",
+    "start": "npm run build && electron .",
+    "dist": "node scripts/dist.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "electron": "44.10.0",
+    "electron-builder": "26.18.0",
+    "typescript": "^5.6.3"
+  }
+}
