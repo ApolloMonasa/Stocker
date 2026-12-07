@@ -32,13 +32,10 @@ export async function runSmoke(
   booted: boolean,
   bootFailure: string | undefined,
   done: (exitCode: number) => void,
+  /** 窗口创建以来页面控制台里的报错与警告（含内容安全策略的拦截），由主进程从页面开始加载就收集 */
+  consoleIssues: string[],
 ): Promise<void> {
   const report: SmokeReport = { ok: false, version: app.getVersion(), platform: `${process.platform}-${process.arch}`, booted }
-  const warnings: string[] = []
-  // 页面里的报错（含 CSP 拦截）只会出现在控制台，收集进报告
-  win.webContents.on('console-message', (event) => {
-    if (event.level === 'error' || event.level === 'warning') warnings.push(`[${event.level}] ${event.message} (${event.sourceId}:${event.lineNumber})`)
-  })
 
   let exitCode = 1
   try {
@@ -60,7 +57,7 @@ export async function runSmoke(
   } catch (err) {
     report.error = err instanceof Error ? err.message : String(err)
   } finally {
-    report.consoleWarnings = warnings.slice(0, 30)
+    report.consoleWarnings = consoleIssues.slice(0, 30)
     fs.writeFileSync(reportFile, JSON.stringify(report, null, 2) + '\n')
     done(exitCode)
   }

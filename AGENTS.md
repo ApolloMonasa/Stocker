@@ -68,13 +68,18 @@ cd frontend && npm run dev / npm run build
 后端测试：`make backend-test`（内部是 `go test -p 1 ./...`；adapter、ml、strategy、pkg/etfs 等包有数值单测，离线）。
 
 文档索引在 `docs/README.md`；课程交付物（立项、汇报、报告及其生成脚本）在 `docs/course/`，默认不入库。
-版本号在 `desktop/package.json`，对外出的版本在 `CHANGELOG.md` 记一笔。
+版本号在 `desktop/package.json`，对外出的版本在 `CHANGELOG.md` 记一笔；发版步骤（推送 `v*` 标签触发 GitHub Actions
+在三个平台构建并发布）见 `docs/desktop.md`「发版步骤」。
 
 回测撮合的独立复核（改过 `simulateStock` 之后跑一遍）：
 ```bash
 cd backend && STOCKER_TEST_DATABASE_URL=... STOCKER_DUMP_DIR=/tmp/stocker-dump go test ./internal/strategy/ -run TestDumpPortfolios -count=1 -v
 python3 scripts/verify-backtest-matching.py /tmp/stocker-dump        # 直接读日线另写一遍撮合，逐日比对净值与买不进 / 延迟卖出的计数
 ```
+
+策略的端到端验收（发版、改过策略注册表或推荐流水线之后跑一遍）：`python3 scripts/accept-strategies.py`——对着网关
+把注册表里的全部策略逐个调一遍接口（选股类回测与推荐、ETF 当前信号、封板名单与回测），退出码 0 表示都出了结果。
+默认连本机 8080；验收桌面版时把应用启动起来，再用 `ss -ltnp` 找到它动态分配的网关端口，以 `--base` 传入。
 
 ## 桌面版（desktop/）
 
@@ -86,6 +91,14 @@ Electron 外壳，把 gateway / market-data / strategy、前端静态文件和�
 - 内嵌 PostgreSQL 取自 npm `@embedded-postgres/*`，由 `scripts/prepare-backend.mjs` 按依赖闭包裁剪到 `resources/<platform>-<arch>/pg`（自己解析 ELF / Mach-O / PE，不保留符号链接），不要手工往里放文件。业务表在实例自带的 `postgres` 库。
 - electron-builder 里**不能**用 `${platform}` 选资源目录（它取的是构建机的平台）；`scripts/after-pack.cjs` 会校验产物里的后端资源属于目标平台与架构，打包失败先看它。
 - 用户数据在系统 userData 目录（Linux `~/.config/stocker-desktop`，取自 package.json 的 `name`），用户配置写在其下的 `.env`；不要硬编码路径。
+- **冒烟测试只覆盖启动后的两三秒**（它自己就在那时退出），不能代替"应用长时间运行"的验证。2026-12-08 发现无显示模式下
+  不带冒烟参数启动时，主进程弹出"首次运行引导"的原生对话框，没有显示服务就 SIGTRAP，数据库和三个服务原样留在后台——
+  冒烟测试跳过了对话框、又赶在崩溃之前退出，所以一直是绿的。现在 Linux 上没有显示服务时不弹原生对话框（`canShowDialog`）。
+  要验证长时间运行，在真实显示环境下把打包后的可执行文件**直接作为当前 shell 的子进程**启动（`cmd &` 后的 `$!` 才是主进程；
+  写成 `cd … && setsid nohup cmd … &` 时 `$!` 不是），跑一会儿再 `kill -TERM`，看 `shutdown started … shutdown complete`。
+- **前端页面里不能有内联脚本**：桌面版给页面附带了 `script-src 'self'` 的内容安全策略，内联脚本会被拦截（首帧前恢复主题的脚本
+  因此放在 `frontend/public/theme-init.js`）。冒烟测试从窗口创建起就收集控制台的报错与警告，这类拦截会让它失败。
+  旧写法只在页面加载完成后才开始收集，漏掉了这条。
 
 ```bash
 make desktop            # 当前平台的安装包 → desktop/release/
@@ -140,11 +153,17 @@ cd desktop && node scripts/smoke.mjs   # 开发态冒烟测试
 - **选股类回测带「换一批股票」的随机对照**（`random_returns` / `random_candidates`，`randomPortfolioReturns`）：每个决策日从进入排序的
   全部候选里随机抽同样只数、重复 30 次。只筛不排的策略（满足条件的有几百只、只买 10 只）单次回测的数字主要反映挑中了哪几只，
   要结合这个区间读：规则的结果落在区间内，说明换个挑法结果差不多。改选股逻辑时别把它弄丢。
-- GitHub 直连不通：桌面版依赖的 Electron、NSIS、fpm 等二进制走 npmmirror 镜像（`desktop/.npmrc` 已配置；手工运行 electron-builder 时设 `ELECTRON_BUILDER_BINARIES_MIRROR=https://registry.npmmirror.com/-/binary/electron-builder-binaries/`）。electron-builder 自带的 wine 工具包缺文件不可用，出 Windows 安装包用 `make desktop-win`（官方 builder:wine 镜像）。
+- GitHub 直连不通：桌面版依赖的 Electron、NSIS、fpm 等二进制走 npmmirror 镜像（`desktop/.npmrc` 已配置；手工运行 electron-builder 时设 `ELECTRON_BUILDER_BINARIES_MIRROR=https://registry.npmmirror.com/-/binary/electron-builder-binaries/`）。electron-builder 自带的 wine 工具包缺文件不可用，出 Windows 安装包用 `make desktop-win`（官方 builder:wine 镜像）。浏览器打不开 GitHub，但 `git push` 走的 SSH 与已登录的 `gh` 命令行是通的（`gh run watch`、`gh release view`）。
+- **GitHub 托管的 runner 与本机不一样**（`desktop.yml` 首次实跑时逐个暴露，脚本里都已处理）：Linux runner 上 Electron 没有
+  可用的 SUID 沙箱、也没有显示服务，生成图标与冒烟测试要带 `--no-sandbox`；Windows 上直接 spawn `npm` 找不到 `npm.cmd`，要经 shell；
+  未配置 Secrets 时工作流注入的是**空字符串**而不是未设置，`scripts/dist.mjs` 会把空的签名变量删掉（electron-builder 把空的
+  `CSC_LINK` 当成证书路径去解析）。runner 标签会下线（`macos-14` 已不可用，现为 `macos-15`），可用镜像见 actions/runner-images。
+  工作流改完先 `gh workflow run desktop.yml` 实跑一遍再打标签；`download-artifact` 开 `merge-multiple` 后产物平铺在同一个目录，
+  各平台自带的 `SHA256SUMS` 同名会互相覆盖，所以 Release 任务对着安装包重新算校验和。
 
 ## 界面风格
 
-Grok/GPT 风格的**玻璃拟态双主题**（可切换，顶栏按钮，localStorage 持久化 + 系统偏好初始 + 防 FOUC）：
+Grok/GPT 风格的**玻璃拟态双主题**（可切换，顶栏按钮，localStorage 持久化 + 系统偏好初始 + 防 FOUC——预恢复脚本在 `public/theme-init.js`，不能写成内联）：
 - 浅色：DeepSeek 蓝 `#4d6bfe` 主色，冷白底 `#f4f6fb` + 淡蓝氛围光；深色：紫 `#a78bfa` 主色，近黑底 `#08080d` + 紫/蓝氛围光。
 - 玻璃质感统一走 CSS 变量（`src/index.css`）：半透明填充 + `backdrop-filter` 高斯模糊 + 细白高光描边 + 柔和外阴影 + SVG 噪点纹理；氛围光斑为三个 fixed 模糊 div（缓慢漂移，`prefers-reduced-motion` 降级）。
 - **涨跌色遵循 A 股惯例：红涨绿跌**——页面文字用 `utils/format.ts` 返回的 CSS 变量（`var(--up-color)` 等自动随主题）；**ECharts canvas 不能用 CSS 变量**，用 `src/theme/ThemeContext.tsx` 的 `chartPalette(mode)` 取具体色值。

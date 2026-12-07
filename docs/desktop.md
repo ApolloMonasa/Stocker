@@ -118,7 +118,8 @@ codesign --force --deep --sign - /Applications/Stocker.app   # Apple Silicon 必
 - PostgreSQL、gateway、两个 gRPC 服务全部只监听 `127.0.0.1` 上的随机端口，不占用开发环境常驻的 5432 / 8080 / 9091 / 9092。
 - 数据库启用 scram-sha-256 认证，口令在 `<userData>/secrets.json`（权限 0600），首次运行随机生成。
 - 页面只认识 `app://stocker` 这一个源（登录态、主题等 localStorage 都挂在它上面），所有请求经主进程转发到 gateway；
-  转发用独立会话并强制直连，不受系统代理影响。HTML 响应附带只允许同源资源的内容安全策略。
+  转发用独立会话并强制直连，不受系统代理影响。HTML 响应附带只允许同源资源的内容安全策略
+  （`script-src 'self'`）——所以前端页面里不能有内联脚本：首帧前恢复主题的脚本放在 `frontend/public/theme-init.js`。
 - 渲染进程：`contextIsolation` + `sandbox` 开启，`nodeIntegration` 关闭，只通过 preload 暴露重试、退出、打开目录几个能力；
   不允许导航到别的源，`window.open` 一律拒绝。
 
@@ -222,6 +223,20 @@ node scripts/smoke.mjs --app release/linux-unpacked/Stocker   # 打包后的可�
 应用侧的实现是 `--smoke-report=<文件>`（配合 `--user-data-dir=<目录>`），导出 JSON 报告与截图后以 0 / 1 退出。
 Linux 无显示环境加 `STOCKER_SMOKE_HEADLESS=1`。
 
+冒烟测试只覆盖启动后的两三秒（它自己就在那时退出），不能代替"应用长时间运行"的验证。2026-12-08 在无显示模式下
+不带冒烟参数启动发布版时发现：页面加载后主进程会弹"首次运行引导"的原生对话框，没有显示服务时 Chromium 直接中止主进程
+（SIGTRAP），数据库和三个服务原样留在后台；冒烟测试因为跳过了对话框、又赶在崩溃之前退出，一直没撞上。真实显示环境
+（Wayland、X11）下对话框正常，应用稳定。现在的处理：Linux 上没有显示服务（`--ozone-platform=headless`，或既没有
+`DISPLAY` 也没有 `WAYLAND_DISPLAY`）时不弹原生对话框，只记日志，首次运行的标记也留到有显示时再写。同一轮还发现首页
+"首帧前恢复主题"的内联脚本被内容安全策略（`script-src 'self'`）拦截，已改为外置的同源脚本 `theme-init.js`；
+冒烟测试相应地改为从窗口创建起就收集控制台的报错与警告，这类拦截会让它失败。
+
+要验证应用能长时间运行，在真实显示环境下启动打包后的可执行文件（直接作为当前 shell 的子进程启动，
+`$!` 才是应用主进程），跑一会儿再 `kill -TERM`：日志里应当依次出现 `shutdown started`、三个服务以退出码 0 退出、
+`postgres stopped`、`shutdown complete`，`run/services.json` 与 `pgdata/postmaster.pid` 被清理，`coredumpctl list`
+没有新记录。2026-12-08 用 v1.1.3 的 deb 在 Wayland 下这样验证过：把开发库的备份恢复进内嵌数据库后，
+对应用自己的网关跑 `scripts/accept-strategies.py`，28 个策略全部出结果。
+
 v1.1.0 交付时的验证范围（如实说明；v1.1.0 新增社区选股 / ETF / 涨停监测策略、每日指标与 ETF 复权因子）：
 
 | 平台 | 已验证 | 未验证 |
@@ -248,6 +263,22 @@ macOS arm64（约 7 分钟）全部通过。Linux arm64 与 macOS Intel 的包�
 冒烟测试用的是解包目录里的可执行文件，不经过 NSIS 安装向导与 dmg 挂载。头两轮实跑暴露并修复了四处问题，都只在 CI 环境出现：
 Linux runner 上 Electron 因没有可用的 SUID 沙箱一启动就中止（生成图标时）、Windows 上直接 spawn `npm` 找不到 `npm.cmd`、
 runner 标签 `macos-14` 已下线、未配置 Secrets 时注入的空 `CSC_LINK` 被 electron-builder 当成证书路径。
+
+v1.1.3 于 2026-12-08 经这条流水线首次发布（[Release](https://github.com/ApolloMonasa/Stocker/releases/tag/v1.1.3)）：
+9 个安装包（Windows 安装程序，deb / rpm / zip / dmg 各两个架构）加 `SHA256SUMS`。首次发布时 Release 任务失败过一次：
+它原先按"每个平台的产物各占一个子目录"去合并校验和，而 `download-artifact` 开了 `merge-multiple` 后是把产物平铺在同一个
+目录里的（各平台自带的 `SHA256SUMS` 同名、互相覆盖）；现在由 Release 任务对着即将上传的安装包重新计算校验和。
+
+## 发版步骤
+
+1. 改 `desktop/package.json` 与 `package-lock.json` 里的版本号（锁文件只改根包的那两处），在 `CHANGELOG.md` 里把"未发布"一节归入新版本。
+2. 提交并推送 `main`。
+3. 打带说明的标签并推送：`git tag -a vX.Y.Z -m "…" && git push origin vX.Y.Z`。`desktop.yml` 随即在三个平台构建、
+   冒烟测试并创建 Release（说明由 GitHub 按自上个标签以来的提交生成，可用 `gh release edit --notes-file` 补充要点）。
+4. `gh run watch` 等流水线结束，`gh release view` 核对安装包与 `SHA256SUMS`。
+
+标签指向的提交里必须带着工作流的最新修正：标签打错时 `git tag -f` 之后 `git push --force origin refs/tags/vX.Y.Z`，
+只对还没有人下载过的标签这样做。
 
 ## 打包防呆
 

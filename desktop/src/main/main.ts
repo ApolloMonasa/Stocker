@@ -39,6 +39,8 @@ let booting = false
 let quitting = false
 let shuttingDown = false
 let bootState: BootProgress = { step: 'starting', message: '正在准备…' }
+// 页面里的报错（含内容安全策略的拦截）只会出现在控制台：从窗口创建起就开始收集，冒烟测试的报告里要带上它们
+const consoleIssues: string[] = []
 
 void acquireSingleInstanceLock().then((acquired) => {
   if (!acquired) {
@@ -143,6 +145,11 @@ function createWindow(): BrowserWindow {
   win.once('closed', () => {
     if (mainWindow === win) mainWindow = null
   })
+  win.webContents.on('console-message', (event) => {
+    if (event.level === 'error' || event.level === 'warning') {
+      consoleIssues.push(`[${event.level}] ${event.message} (${event.sourceId}:${event.lineNumber})`)
+    }
+  })
   // 页面只允许停留在自己的源内；新窗口请求一律拒绝，外链交给系统浏览器
   win.webContents.on('will-navigate', (event, url) => {
     if (!url.startsWith(`${APP_ORIGIN}/`) && !url.startsWith('file://')) event.preventDefault()
@@ -162,7 +169,7 @@ function openWindow(): void {
   if (backend?.running) void win.loadURL(`${APP_ORIGIN}/`).catch((err) => log.error('load app failed', { error: String(err) }))
   else {
     void boot().then((ok) => {
-      if (SMOKE_REPORT) void runSmoke(win, SMOKE_REPORT, ok, bootState.step === 'failed' ? bootState.message : undefined, shutdown)
+      if (SMOKE_REPORT) void runSmoke(win, SMOKE_REPORT, ok, bootState.step === 'failed' ? bootState.message : undefined, shutdown, consoleIssues)
     })
   }
 }
@@ -229,11 +236,19 @@ async function stopBackend(reason: string): Promise<void> {
   await backend?.stop().catch((err) => log.warn(reason, { error: String(err) }))
 }
 
+/** 无显示环境（冒烟测试、CI、SSH 里启动）：没有显示服务，原生对话框弹不出来，Chromium 会直接中止主进程，
+ *  后台服务原样留在后台。Linux 上以 `--ozone-platform=headless` 启动、或既没有 DISPLAY 也没有 WAYLAND_DISPLAY 时，不弹对话框。 */
+function canShowDialog(): boolean {
+  if (process.platform !== 'linux') return true
+  if (app.commandLine.getSwitchValue('ozone-platform') === 'headless') return false
+  return Boolean(process.env.DISPLAY || process.env.WAYLAND_DISPLAY)
+}
+
 /** 首次运行（空库）时告诉用户冷启动步骤，可直接跳到「运行状态」页。 */
 async function firstRunGuide(win: BrowserWindow): Promise<void> {
   const marker = path.join(dataDir(), FIRST_RUN_MARKER)
-  // 冒烟测试没有人点对话框
-  if (SMOKE_REPORT || fs.existsSync(marker)) return
+  // 冒烟测试没有人点对话框；无显示环境也不弹（不写标记，等有显示的时候再提示）
+  if (SMOKE_REPORT || !canShowDialog() || fs.existsSync(marker)) return
   fs.writeFileSync(marker, new Date().toISOString())
   const { response } = await dialog.showMessageBox(win, {
     type: 'info',
@@ -264,6 +279,11 @@ function onServiceCrash(name: string, code: number | null, signal: string | null
   if (quitting || booting) return
   const win = mainWindow
   if (!win || win.isDestroyed()) return
+  if (!canShowDialog()) {
+    // 无显示环境没有人处理弹窗：只记日志（见 logs/desktop.log），不打断后台的其余部分
+    log.error('service exited unexpectedly; no display to show the crash dialog', { service: name, code, signal })
+    return
+  }
   const detail =
     `「${SERVICE_LABELS[name] ?? name}」意外退出（${code !== null ? `退出码 ${code}` : signal}）。\n\n` +
     '行情同步与策略计算暂时不可用，已入库的数据不会丢失。重新启动后台服务即可恢复。'
