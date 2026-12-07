@@ -3,7 +3,9 @@
 // 常驻模式：go run ./cmd/market-data（gRPC :9091 + 交易日增量 cron）
 // 一次性模式：go run ./cmd/market-data -sync <kind>（冷启动与排查用，跑完退出）
 //
-//	sync kinds: stock_list | indexes | backfill | incremental | financials | factors
+//	sync kinds: stock_list | indexes | backfill | incremental | financials | factors | day-factors
+//	            | bydate（按日全市场行情 + 链式重算复权因子，-beg/-end 可选）
+//	            | etf（ETF 标的池日线） | basics（每日指标：股息率 / 市值；-count N = 本次最多调用 N 次补历史决策日）
 //	可选 -codes 600519,000001 限定股票范围
 package main
 
@@ -31,7 +33,8 @@ import (
 
 func main() {
 	var (
-		syncKind = flag.String("sync", "", "一次性同步任务: stock_list|indexes|backfill|incremental|financials")
+		syncKind = flag.String("sync", "", "一次性同步任务: stock_list|indexes|backfill|incremental|financials|factors|day-factors|bydate|etf|basics")
+		countArg = flag.Int("count", 0, "basics 本次最多调用的次数（0 = 只保证最新交易日的截面；Tushare 限 1 次/小时、5 次/天）")
 		codesArg = flag.String("codes", "", "限定股票代码，逗号分隔（可空）")
 		quoteArg = flag.String("quote", "", "打印实时行情（新浪源），逗号分隔代码，如 600519,000001")
 		begArg   = flag.String("beg", "", "day-factors 起始日期 YYYY-MM-DD")
@@ -41,6 +44,11 @@ func main() {
 
 	logg := logger.New("market-data")
 	cfg := config.LoadMarketData()
+
+	// 须在 goroutine 启动前固定时区（桌面打包经 TZ_NAME 指定北京时间；未设置则沿用系统时区）
+	if err := config.ApplyTimezone(); err != nil {
+		log.Fatalf("apply timezone: %v", err)
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -61,7 +69,7 @@ func main() {
 	}
 
 	if *syncKind != "" {
-		runOneShot(ctx, runner, *syncKind, *codesArg, *begArg, *endArg)
+		runOneShot(ctx, runner, *syncKind, *codesArg, *begArg, *endArg, *countArg)
 		return
 	}
 
@@ -111,7 +119,7 @@ func main() {
 	logg.Info("market-data stopped")
 }
 
-func runOneShot(ctx context.Context, runner *sync.Runner, kind, codesArg, begArg, endArg string) {
+func runOneShot(ctx context.Context, runner *sync.Runner, kind, codesArg, begArg, endArg string, countArg int) {
 	var codes []string
 	if codesArg != "" {
 		for _, c := range strings.Split(codesArg, ",") {
@@ -136,6 +144,12 @@ func runOneShot(ctx context.Context, runner *sync.Runner, kind, codesArg, begArg
 		err = runner.SyncFactors(ctx, codes)
 	case "day-factors":
 		err = runner.SyncFactorsByDate(ctx, begArg, endArg)
+	case "bydate":
+		err = runner.SyncDailyByDate(ctx, begArg, endArg)
+	case "etf":
+		err = runner.SyncEtfBars(ctx)
+	case "basics":
+		err = runner.SyncBasics(ctx, countArg, begArg)
 	default:
 		log.Fatalf("未知 -sync 类型: %s", kind)
 	}
@@ -144,7 +158,8 @@ func runOneShot(ctx context.Context, runner *sync.Runner, kind, codesArg, begArg
 	}
 }
 
-// startDailyCron 交易日收盘后增量同步（先查交易日历，非交易日跳过）。
+// startDailyCron 定时任务：交易日收盘后增量同步；每日指标每半小时"滴灌"一次。
+// cron 表达式为 5 字段（分 时 日 月 周），按本地时区（桌面版注入为北京时间）解释。
 func startDailyCron(ctx context.Context, logg interface{ Info(string, ...any) }, runner *sync.Runner, cfg config.MarketData) {
 	c := cron.New(cron.WithLocation(time.Local))
 	_, err := c.AddFunc(cfg.DailySyncCron, func() {
@@ -167,6 +182,48 @@ func startDailyCron(ctx context.Context, logg interface{ Info(string, ...any) },
 		log.Printf("cron add failed: %v", err)
 		return
 	}
+	// 每日指标（股息率 / 市值）：红利、小市值、高增长策略用。Tushare 对这个接口限 1 次/小时、5 次/天，
+	// 所以不是"每天同步一次"而是每半小时检查一次——先保证最新交易日的截面，再用富余的额度补一个历史决策日
+	// （周末也在补）。没配 Tushare token、没有该取的日期或额度不够时任务静默返回，不留运行记录。
+	if runner.BasicsAvailable() {
+		if _, err := c.AddFunc(cfg.BasicsSyncCron, func() {
+			if ctx.Err() != nil {
+				return
+			}
+			if err := runner.SyncBasicsDrip(context.Background()); err != nil {
+				logg.Info("basics sync failed", "error", err)
+			}
+		}); err != nil {
+			log.Printf("cron add basics failed: %v", err)
+		}
+		// 启动后也滴灌一次：桌面版只在应用开着时才有定时任务，刚打开就该把能取的取了
+		time.AfterFunc(2*time.Minute, func() {
+			if ctx.Err() != nil {
+				return
+			}
+			if err := runner.SyncBasicsDrip(context.Background()); err != nil {
+				logg.Info("basics sync failed", "error", err)
+			}
+		})
+	}
+	// 财务指标：数据过期了才刷新（上一次成功同步超过 FinancialSyncDays 天）。每天三次检查，一个季度最多真正抓一次；
+	// 财务没有别的定时任务，财报季过后不重新同步的话，估值 / 成长类策略就一直用着上一期的财报。
+	refreshFinancials := func() {
+		if ctx.Err() != nil {
+			return
+		}
+		ran, err := runner.SyncFinancialsIfStale(context.Background(), cfg.FinancialSyncDays)
+		switch {
+		case err != nil:
+			logg.Info("financials refresh failed", "error", err)
+		case ran:
+			logg.Info("financials refresh started: data was stale", "stale_days", cfg.FinancialSyncDays)
+		}
+	}
+	if _, err := c.AddFunc(cfg.FinancialSyncCron, refreshFinancials); err != nil {
+		log.Printf("cron add financials failed: %v", err)
+	}
+	time.AfterFunc(5*time.Minute, refreshFinancials) // 启动后也查一次（桌面版只在应用开着时才有定时任务）
 	c.Start()
 	go func() {
 		<-ctx.Done()

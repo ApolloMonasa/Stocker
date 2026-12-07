@@ -330,6 +330,146 @@ func (*SyncIndexesRequest) Descriptor() ([]byte, []int) {
 	return file_marketdata_v1_marketdata_proto_rawDescGZIP(), []int{5}
 }
 
+type SyncEtfBarsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SyncEtfBarsRequest) Reset() {
+	*x = SyncEtfBarsRequest{}
+	mi := &file_marketdata_v1_marketdata_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SyncEtfBarsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SyncEtfBarsRequest) ProtoMessage() {}
+
+func (x *SyncEtfBarsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_marketdata_v1_marketdata_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SyncEtfBarsRequest.ProtoReflect.Descriptor instead.
+func (*SyncEtfBarsRequest) Descriptor() ([]byte, []int) {
+	return file_marketdata_v1_marketdata_proto_rawDescGZIP(), []int{6}
+}
+
+type SyncBarsByDateRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Beg           string                 `protobuf:"bytes,1,opt,name=beg,proto3" json:"beg,omitempty"` // YYYY-MM-DD，空 = 自动续补
+	End           string                 `protobuf:"bytes,2,opt,name=end,proto3" json:"end,omitempty"` // 空 = 至今
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SyncBarsByDateRequest) Reset() {
+	*x = SyncBarsByDateRequest{}
+	mi := &file_marketdata_v1_marketdata_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SyncBarsByDateRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SyncBarsByDateRequest) ProtoMessage() {}
+
+func (x *SyncBarsByDateRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_marketdata_v1_marketdata_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SyncBarsByDateRequest.ProtoReflect.Descriptor instead.
+func (*SyncBarsByDateRequest) Descriptor() ([]byte, []int) {
+	return file_marketdata_v1_marketdata_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *SyncBarsByDateRequest) GetBeg() string {
+	if x != nil {
+		return x.Beg
+	}
+	return ""
+}
+
+func (x *SyncBarsByDateRequest) GetEnd() string {
+	if x != nil {
+		return x.End
+	}
+	return ""
+}
+
+type SyncBasicsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	MaxDates      int32                  `protobuf:"varint,1,opt,name=max_dates,json=maxDates,proto3" json:"max_dates,omitempty"` // 0 = 只保证最新交易日的截面；> 0 = 本次最多调用次数（先最新截面，再从新到旧补决策日）
+	Beg           string                 `protobuf:"bytes,2,opt,name=beg,proto3" json:"beg,omitempty"`                            // 历史补数的下限，空 = 库里最早的日线日期
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SyncBasicsRequest) Reset() {
+	*x = SyncBasicsRequest{}
+	mi := &file_marketdata_v1_marketdata_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SyncBasicsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SyncBasicsRequest) ProtoMessage() {}
+
+func (x *SyncBasicsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_marketdata_v1_marketdata_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SyncBasicsRequest.ProtoReflect.Descriptor instead.
+func (*SyncBasicsRequest) Descriptor() ([]byte, []int) {
+	return file_marketdata_v1_marketdata_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *SyncBasicsRequest) GetMaxDates() int32 {
+	if x != nil {
+		return x.MaxDates
+	}
+	return 0
+}
+
+func (x *SyncBasicsRequest) GetBeg() string {
+	if x != nil {
+		return x.Beg
+	}
+	return ""
+}
+
 type SyncTriggerResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	RunId         int64                  `protobuf:"varint,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
@@ -339,7 +479,7 @@ type SyncTriggerResponse struct {
 
 func (x *SyncTriggerResponse) Reset() {
 	*x = SyncTriggerResponse{}
-	mi := &file_marketdata_v1_marketdata_proto_msgTypes[6]
+	mi := &file_marketdata_v1_marketdata_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -351,7 +491,7 @@ func (x *SyncTriggerResponse) String() string {
 func (*SyncTriggerResponse) ProtoMessage() {}
 
 func (x *SyncTriggerResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_marketdata_v1_marketdata_proto_msgTypes[6]
+	mi := &file_marketdata_v1_marketdata_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -364,7 +504,7 @@ func (x *SyncTriggerResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SyncTriggerResponse.ProtoReflect.Descriptor instead.
 func (*SyncTriggerResponse) Descriptor() ([]byte, []int) {
-	return file_marketdata_v1_marketdata_proto_rawDescGZIP(), []int{6}
+	return file_marketdata_v1_marketdata_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *SyncTriggerResponse) GetRunId() int64 {
@@ -384,7 +524,7 @@ type GetStockRequest struct {
 
 func (x *GetStockRequest) Reset() {
 	*x = GetStockRequest{}
-	mi := &file_marketdata_v1_marketdata_proto_msgTypes[7]
+	mi := &file_marketdata_v1_marketdata_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -396,7 +536,7 @@ func (x *GetStockRequest) String() string {
 func (*GetStockRequest) ProtoMessage() {}
 
 func (x *GetStockRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_marketdata_v1_marketdata_proto_msgTypes[7]
+	mi := &file_marketdata_v1_marketdata_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -409,7 +549,7 @@ func (x *GetStockRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetStockRequest.ProtoReflect.Descriptor instead.
 func (*GetStockRequest) Descriptor() ([]byte, []int) {
-	return file_marketdata_v1_marketdata_proto_rawDescGZIP(), []int{7}
+	return file_marketdata_v1_marketdata_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *GetStockRequest) GetCode() string {
@@ -433,7 +573,7 @@ type GetStockResponse struct {
 
 func (x *GetStockResponse) Reset() {
 	*x = GetStockResponse{}
-	mi := &file_marketdata_v1_marketdata_proto_msgTypes[8]
+	mi := &file_marketdata_v1_marketdata_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -445,7 +585,7 @@ func (x *GetStockResponse) String() string {
 func (*GetStockResponse) ProtoMessage() {}
 
 func (x *GetStockResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_marketdata_v1_marketdata_proto_msgTypes[8]
+	mi := &file_marketdata_v1_marketdata_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -458,7 +598,7 @@ func (x *GetStockResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetStockResponse.ProtoReflect.Descriptor instead.
 func (*GetStockResponse) Descriptor() ([]byte, []int) {
-	return file_marketdata_v1_marketdata_proto_rawDescGZIP(), []int{8}
+	return file_marketdata_v1_marketdata_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *GetStockResponse) GetCode() string {
@@ -516,7 +656,7 @@ type GetBarsRequest struct {
 
 func (x *GetBarsRequest) Reset() {
 	*x = GetBarsRequest{}
-	mi := &file_marketdata_v1_marketdata_proto_msgTypes[9]
+	mi := &file_marketdata_v1_marketdata_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -528,7 +668,7 @@ func (x *GetBarsRequest) String() string {
 func (*GetBarsRequest) ProtoMessage() {}
 
 func (x *GetBarsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_marketdata_v1_marketdata_proto_msgTypes[9]
+	mi := &file_marketdata_v1_marketdata_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -541,7 +681,7 @@ func (x *GetBarsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetBarsRequest.ProtoReflect.Descriptor instead.
 func (*GetBarsRequest) Descriptor() ([]byte, []int) {
-	return file_marketdata_v1_marketdata_proto_rawDescGZIP(), []int{9}
+	return file_marketdata_v1_marketdata_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *GetBarsRequest) GetCode() string {
@@ -595,7 +735,7 @@ type Bar struct {
 
 func (x *Bar) Reset() {
 	*x = Bar{}
-	mi := &file_marketdata_v1_marketdata_proto_msgTypes[10]
+	mi := &file_marketdata_v1_marketdata_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -607,7 +747,7 @@ func (x *Bar) String() string {
 func (*Bar) ProtoMessage() {}
 
 func (x *Bar) ProtoReflect() protoreflect.Message {
-	mi := &file_marketdata_v1_marketdata_proto_msgTypes[10]
+	mi := &file_marketdata_v1_marketdata_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -620,7 +760,7 @@ func (x *Bar) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Bar.ProtoReflect.Descriptor instead.
 func (*Bar) Descriptor() ([]byte, []int) {
-	return file_marketdata_v1_marketdata_proto_rawDescGZIP(), []int{10}
+	return file_marketdata_v1_marketdata_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *Bar) GetTradeDate() string {
@@ -688,7 +828,7 @@ type GetBarsResponse struct {
 
 func (x *GetBarsResponse) Reset() {
 	*x = GetBarsResponse{}
-	mi := &file_marketdata_v1_marketdata_proto_msgTypes[11]
+	mi := &file_marketdata_v1_marketdata_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -700,7 +840,7 @@ func (x *GetBarsResponse) String() string {
 func (*GetBarsResponse) ProtoMessage() {}
 
 func (x *GetBarsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_marketdata_v1_marketdata_proto_msgTypes[11]
+	mi := &file_marketdata_v1_marketdata_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -713,7 +853,7 @@ func (x *GetBarsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetBarsResponse.ProtoReflect.Descriptor instead.
 func (*GetBarsResponse) Descriptor() ([]byte, []int) {
-	return file_marketdata_v1_marketdata_proto_rawDescGZIP(), []int{11}
+	return file_marketdata_v1_marketdata_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *GetBarsResponse) GetBars() []*Bar {
@@ -741,7 +881,7 @@ type Financial struct {
 
 func (x *Financial) Reset() {
 	*x = Financial{}
-	mi := &file_marketdata_v1_marketdata_proto_msgTypes[12]
+	mi := &file_marketdata_v1_marketdata_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -753,7 +893,7 @@ func (x *Financial) String() string {
 func (*Financial) ProtoMessage() {}
 
 func (x *Financial) ProtoReflect() protoreflect.Message {
-	mi := &file_marketdata_v1_marketdata_proto_msgTypes[12]
+	mi := &file_marketdata_v1_marketdata_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -766,7 +906,7 @@ func (x *Financial) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Financial.ProtoReflect.Descriptor instead.
 func (*Financial) Descriptor() ([]byte, []int) {
-	return file_marketdata_v1_marketdata_proto_rawDescGZIP(), []int{12}
+	return file_marketdata_v1_marketdata_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *Financial) GetStockCode() string {
@@ -842,7 +982,7 @@ type GetFinancialsRequest struct {
 
 func (x *GetFinancialsRequest) Reset() {
 	*x = GetFinancialsRequest{}
-	mi := &file_marketdata_v1_marketdata_proto_msgTypes[13]
+	mi := &file_marketdata_v1_marketdata_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -854,7 +994,7 @@ func (x *GetFinancialsRequest) String() string {
 func (*GetFinancialsRequest) ProtoMessage() {}
 
 func (x *GetFinancialsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_marketdata_v1_marketdata_proto_msgTypes[13]
+	mi := &file_marketdata_v1_marketdata_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -867,7 +1007,7 @@ func (x *GetFinancialsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetFinancialsRequest.ProtoReflect.Descriptor instead.
 func (*GetFinancialsRequest) Descriptor() ([]byte, []int) {
-	return file_marketdata_v1_marketdata_proto_rawDescGZIP(), []int{13}
+	return file_marketdata_v1_marketdata_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *GetFinancialsRequest) GetCode() string {
@@ -893,7 +1033,7 @@ type GetFinancialsResponse struct {
 
 func (x *GetFinancialsResponse) Reset() {
 	*x = GetFinancialsResponse{}
-	mi := &file_marketdata_v1_marketdata_proto_msgTypes[14]
+	mi := &file_marketdata_v1_marketdata_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -905,7 +1045,7 @@ func (x *GetFinancialsResponse) String() string {
 func (*GetFinancialsResponse) ProtoMessage() {}
 
 func (x *GetFinancialsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_marketdata_v1_marketdata_proto_msgTypes[14]
+	mi := &file_marketdata_v1_marketdata_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -918,7 +1058,7 @@ func (x *GetFinancialsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetFinancialsResponse.ProtoReflect.Descriptor instead.
 func (*GetFinancialsResponse) Descriptor() ([]byte, []int) {
-	return file_marketdata_v1_marketdata_proto_rawDescGZIP(), []int{14}
+	return file_marketdata_v1_marketdata_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *GetFinancialsResponse) GetFinancials() []*Financial {
@@ -939,7 +1079,7 @@ type GetIndexBarsRequest struct {
 
 func (x *GetIndexBarsRequest) Reset() {
 	*x = GetIndexBarsRequest{}
-	mi := &file_marketdata_v1_marketdata_proto_msgTypes[15]
+	mi := &file_marketdata_v1_marketdata_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -951,7 +1091,7 @@ func (x *GetIndexBarsRequest) String() string {
 func (*GetIndexBarsRequest) ProtoMessage() {}
 
 func (x *GetIndexBarsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_marketdata_v1_marketdata_proto_msgTypes[15]
+	mi := &file_marketdata_v1_marketdata_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -964,7 +1104,7 @@ func (x *GetIndexBarsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetIndexBarsRequest.ProtoReflect.Descriptor instead.
 func (*GetIndexBarsRequest) Descriptor() ([]byte, []int) {
-	return file_marketdata_v1_marketdata_proto_rawDescGZIP(), []int{15}
+	return file_marketdata_v1_marketdata_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *GetIndexBarsRequest) GetIndexCode() string {
@@ -990,7 +1130,7 @@ type GetIndexBarsResponse struct {
 
 func (x *GetIndexBarsResponse) Reset() {
 	*x = GetIndexBarsResponse{}
-	mi := &file_marketdata_v1_marketdata_proto_msgTypes[16]
+	mi := &file_marketdata_v1_marketdata_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1002,7 +1142,7 @@ func (x *GetIndexBarsResponse) String() string {
 func (*GetIndexBarsResponse) ProtoMessage() {}
 
 func (x *GetIndexBarsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_marketdata_v1_marketdata_proto_msgTypes[16]
+	mi := &file_marketdata_v1_marketdata_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1015,7 +1155,7 @@ func (x *GetIndexBarsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetIndexBarsResponse.ProtoReflect.Descriptor instead.
 func (*GetIndexBarsResponse) Descriptor() ([]byte, []int) {
-	return file_marketdata_v1_marketdata_proto_rawDescGZIP(), []int{16}
+	return file_marketdata_v1_marketdata_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *GetIndexBarsResponse) GetBars() []*Bar {
@@ -1035,7 +1175,7 @@ type TradeDate struct {
 
 func (x *TradeDate) Reset() {
 	*x = TradeDate{}
-	mi := &file_marketdata_v1_marketdata_proto_msgTypes[17]
+	mi := &file_marketdata_v1_marketdata_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1047,7 +1187,7 @@ func (x *TradeDate) String() string {
 func (*TradeDate) ProtoMessage() {}
 
 func (x *TradeDate) ProtoReflect() protoreflect.Message {
-	mi := &file_marketdata_v1_marketdata_proto_msgTypes[17]
+	mi := &file_marketdata_v1_marketdata_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1060,7 +1200,7 @@ func (x *TradeDate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TradeDate.ProtoReflect.Descriptor instead.
 func (*TradeDate) Descriptor() ([]byte, []int) {
-	return file_marketdata_v1_marketdata_proto_rawDescGZIP(), []int{17}
+	return file_marketdata_v1_marketdata_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *TradeDate) GetDate() string {
@@ -1087,7 +1227,7 @@ type GetTradeCalendarRequest struct {
 
 func (x *GetTradeCalendarRequest) Reset() {
 	*x = GetTradeCalendarRequest{}
-	mi := &file_marketdata_v1_marketdata_proto_msgTypes[18]
+	mi := &file_marketdata_v1_marketdata_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1099,7 +1239,7 @@ func (x *GetTradeCalendarRequest) String() string {
 func (*GetTradeCalendarRequest) ProtoMessage() {}
 
 func (x *GetTradeCalendarRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_marketdata_v1_marketdata_proto_msgTypes[18]
+	mi := &file_marketdata_v1_marketdata_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1112,7 +1252,7 @@ func (x *GetTradeCalendarRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetTradeCalendarRequest.ProtoReflect.Descriptor instead.
 func (*GetTradeCalendarRequest) Descriptor() ([]byte, []int) {
-	return file_marketdata_v1_marketdata_proto_rawDescGZIP(), []int{18}
+	return file_marketdata_v1_marketdata_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *GetTradeCalendarRequest) GetStartDate() string {
@@ -1138,7 +1278,7 @@ type GetTradeCalendarResponse struct {
 
 func (x *GetTradeCalendarResponse) Reset() {
 	*x = GetTradeCalendarResponse{}
-	mi := &file_marketdata_v1_marketdata_proto_msgTypes[19]
+	mi := &file_marketdata_v1_marketdata_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1150,7 +1290,7 @@ func (x *GetTradeCalendarResponse) String() string {
 func (*GetTradeCalendarResponse) ProtoMessage() {}
 
 func (x *GetTradeCalendarResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_marketdata_v1_marketdata_proto_msgTypes[19]
+	mi := &file_marketdata_v1_marketdata_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1163,7 +1303,7 @@ func (x *GetTradeCalendarResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetTradeCalendarResponse.ProtoReflect.Descriptor instead.
 func (*GetTradeCalendarResponse) Descriptor() ([]byte, []int) {
-	return file_marketdata_v1_marketdata_proto_rawDescGZIP(), []int{19}
+	return file_marketdata_v1_marketdata_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *GetTradeCalendarResponse) GetDates() []*TradeDate {
@@ -1187,7 +1327,7 @@ type SyncRun struct {
 
 func (x *SyncRun) Reset() {
 	*x = SyncRun{}
-	mi := &file_marketdata_v1_marketdata_proto_msgTypes[20]
+	mi := &file_marketdata_v1_marketdata_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1199,7 +1339,7 @@ func (x *SyncRun) String() string {
 func (*SyncRun) ProtoMessage() {}
 
 func (x *SyncRun) ProtoReflect() protoreflect.Message {
-	mi := &file_marketdata_v1_marketdata_proto_msgTypes[20]
+	mi := &file_marketdata_v1_marketdata_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1212,7 +1352,7 @@ func (x *SyncRun) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SyncRun.ProtoReflect.Descriptor instead.
 func (*SyncRun) Descriptor() ([]byte, []int) {
-	return file_marketdata_v1_marketdata_proto_rawDescGZIP(), []int{20}
+	return file_marketdata_v1_marketdata_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *SyncRun) GetId() int64 {
@@ -1266,7 +1406,7 @@ type GetSyncRunsRequest struct {
 
 func (x *GetSyncRunsRequest) Reset() {
 	*x = GetSyncRunsRequest{}
-	mi := &file_marketdata_v1_marketdata_proto_msgTypes[21]
+	mi := &file_marketdata_v1_marketdata_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1278,7 +1418,7 @@ func (x *GetSyncRunsRequest) String() string {
 func (*GetSyncRunsRequest) ProtoMessage() {}
 
 func (x *GetSyncRunsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_marketdata_v1_marketdata_proto_msgTypes[21]
+	mi := &file_marketdata_v1_marketdata_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1291,7 +1431,7 @@ func (x *GetSyncRunsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetSyncRunsRequest.ProtoReflect.Descriptor instead.
 func (*GetSyncRunsRequest) Descriptor() ([]byte, []int) {
-	return file_marketdata_v1_marketdata_proto_rawDescGZIP(), []int{21}
+	return file_marketdata_v1_marketdata_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *GetSyncRunsRequest) GetLimit() int32 {
@@ -1310,7 +1450,7 @@ type GetSyncRunsResponse struct {
 
 func (x *GetSyncRunsResponse) Reset() {
 	*x = GetSyncRunsResponse{}
-	mi := &file_marketdata_v1_marketdata_proto_msgTypes[22]
+	mi := &file_marketdata_v1_marketdata_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1322,7 +1462,7 @@ func (x *GetSyncRunsResponse) String() string {
 func (*GetSyncRunsResponse) ProtoMessage() {}
 
 func (x *GetSyncRunsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_marketdata_v1_marketdata_proto_msgTypes[22]
+	mi := &file_marketdata_v1_marketdata_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1335,7 +1475,7 @@ func (x *GetSyncRunsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetSyncRunsResponse.ProtoReflect.Descriptor instead.
 func (*GetSyncRunsResponse) Descriptor() ([]byte, []int) {
-	return file_marketdata_v1_marketdata_proto_rawDescGZIP(), []int{22}
+	return file_marketdata_v1_marketdata_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *GetSyncRunsResponse) GetRuns() []*SyncRun {
@@ -1364,7 +1504,14 @@ const file_marketdata_v1_marketdata_proto_rawDesc = "" +
 	"\rMODE_BACKFILL\x10\x02\"-\n" +
 	"\x15SyncFinancialsRequest\x12\x14\n" +
 	"\x05codes\x18\x01 \x03(\tR\x05codes\"\x14\n" +
-	"\x12SyncIndexesRequest\",\n" +
+	"\x12SyncIndexesRequest\"\x14\n" +
+	"\x12SyncEtfBarsRequest\";\n" +
+	"\x15SyncBarsByDateRequest\x12\x10\n" +
+	"\x03beg\x18\x01 \x01(\tR\x03beg\x12\x10\n" +
+	"\x03end\x18\x02 \x01(\tR\x03end\"B\n" +
+	"\x11SyncBasicsRequest\x12\x1b\n" +
+	"\tmax_dates\x18\x01 \x01(\x05R\bmaxDates\x12\x10\n" +
+	"\x03beg\x18\x02 \x01(\tR\x03beg\",\n" +
 	"\x13SyncTriggerResponse\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\x03R\x05runId\"%\n" +
 	"\x0fGetStockRequest\x12\x12\n" +
@@ -1443,13 +1590,17 @@ const file_marketdata_v1_marketdata_proto_rawDesc = "" +
 	"\x12GetSyncRunsRequest\x12\x14\n" +
 	"\x05limit\x18\x01 \x01(\x05R\x05limit\"A\n" +
 	"\x13GetSyncRunsResponse\x12*\n" +
-	"\x04runs\x18\x01 \x03(\v2\x16.marketdata.v1.SyncRunR\x04runs2\xd6\a\n" +
+	"\x04runs\x18\x01 \x03(\v2\x16.marketdata.v1.SyncRunR\x04runs2\xdc\t\n" +
 	"\x11MarketDataService\x12T\n" +
 	"\vHealthCheck\x12!.marketdata.v1.HealthCheckRequest\x1a\".marketdata.v1.HealthCheckResponse\x12X\n" +
 	"\rSyncStockList\x12#.marketdata.v1.SyncStockListRequest\x1a\".marketdata.v1.SyncTriggerResponse\x12X\n" +
 	"\rSyncDailyBars\x12#.marketdata.v1.SyncDailyBarsRequest\x1a\".marketdata.v1.SyncTriggerResponse\x12Z\n" +
 	"\x0eSyncFinancials\x12$.marketdata.v1.SyncFinancialsRequest\x1a\".marketdata.v1.SyncTriggerResponse\x12T\n" +
-	"\vSyncIndexes\x12!.marketdata.v1.SyncIndexesRequest\x1a\".marketdata.v1.SyncTriggerResponse\x12K\n" +
+	"\vSyncIndexes\x12!.marketdata.v1.SyncIndexesRequest\x1a\".marketdata.v1.SyncTriggerResponse\x12T\n" +
+	"\vSyncEtfBars\x12!.marketdata.v1.SyncEtfBarsRequest\x1a\".marketdata.v1.SyncTriggerResponse\x12Z\n" +
+	"\x0eSyncBarsByDate\x12$.marketdata.v1.SyncBarsByDateRequest\x1a\".marketdata.v1.SyncTriggerResponse\x12R\n" +
+	"\n" +
+	"SyncBasics\x12 .marketdata.v1.SyncBasicsRequest\x1a\".marketdata.v1.SyncTriggerResponse\x12K\n" +
 	"\bGetStock\x12\x1e.marketdata.v1.GetStockRequest\x1a\x1f.marketdata.v1.GetStockResponse\x12H\n" +
 	"\aGetBars\x12\x1d.marketdata.v1.GetBarsRequest\x1a\x1e.marketdata.v1.GetBarsResponse\x12Z\n" +
 	"\rGetFinancials\x12#.marketdata.v1.GetFinancialsRequest\x1a$.marketdata.v1.GetFinancialsResponse\x12W\n" +
@@ -1470,7 +1621,7 @@ func file_marketdata_v1_marketdata_proto_rawDescGZIP() []byte {
 }
 
 var file_marketdata_v1_marketdata_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_marketdata_v1_marketdata_proto_msgTypes = make([]protoimpl.MessageInfo, 23)
+var file_marketdata_v1_marketdata_proto_msgTypes = make([]protoimpl.MessageInfo, 26)
 var file_marketdata_v1_marketdata_proto_goTypes = []any{
 	(SyncDailyBarsRequest_Mode)(0),   // 0: marketdata.v1.SyncDailyBarsRequest.Mode
 	(*HealthCheckRequest)(nil),       // 1: marketdata.v1.HealthCheckRequest
@@ -1479,55 +1630,64 @@ var file_marketdata_v1_marketdata_proto_goTypes = []any{
 	(*SyncDailyBarsRequest)(nil),     // 4: marketdata.v1.SyncDailyBarsRequest
 	(*SyncFinancialsRequest)(nil),    // 5: marketdata.v1.SyncFinancialsRequest
 	(*SyncIndexesRequest)(nil),       // 6: marketdata.v1.SyncIndexesRequest
-	(*SyncTriggerResponse)(nil),      // 7: marketdata.v1.SyncTriggerResponse
-	(*GetStockRequest)(nil),          // 8: marketdata.v1.GetStockRequest
-	(*GetStockResponse)(nil),         // 9: marketdata.v1.GetStockResponse
-	(*GetBarsRequest)(nil),           // 10: marketdata.v1.GetBarsRequest
-	(*Bar)(nil),                      // 11: marketdata.v1.Bar
-	(*GetBarsResponse)(nil),          // 12: marketdata.v1.GetBarsResponse
-	(*Financial)(nil),                // 13: marketdata.v1.Financial
-	(*GetFinancialsRequest)(nil),     // 14: marketdata.v1.GetFinancialsRequest
-	(*GetFinancialsResponse)(nil),    // 15: marketdata.v1.GetFinancialsResponse
-	(*GetIndexBarsRequest)(nil),      // 16: marketdata.v1.GetIndexBarsRequest
-	(*GetIndexBarsResponse)(nil),     // 17: marketdata.v1.GetIndexBarsResponse
-	(*TradeDate)(nil),                // 18: marketdata.v1.TradeDate
-	(*GetTradeCalendarRequest)(nil),  // 19: marketdata.v1.GetTradeCalendarRequest
-	(*GetTradeCalendarResponse)(nil), // 20: marketdata.v1.GetTradeCalendarResponse
-	(*SyncRun)(nil),                  // 21: marketdata.v1.SyncRun
-	(*GetSyncRunsRequest)(nil),       // 22: marketdata.v1.GetSyncRunsRequest
-	(*GetSyncRunsResponse)(nil),      // 23: marketdata.v1.GetSyncRunsResponse
+	(*SyncEtfBarsRequest)(nil),       // 7: marketdata.v1.SyncEtfBarsRequest
+	(*SyncBarsByDateRequest)(nil),    // 8: marketdata.v1.SyncBarsByDateRequest
+	(*SyncBasicsRequest)(nil),        // 9: marketdata.v1.SyncBasicsRequest
+	(*SyncTriggerResponse)(nil),      // 10: marketdata.v1.SyncTriggerResponse
+	(*GetStockRequest)(nil),          // 11: marketdata.v1.GetStockRequest
+	(*GetStockResponse)(nil),         // 12: marketdata.v1.GetStockResponse
+	(*GetBarsRequest)(nil),           // 13: marketdata.v1.GetBarsRequest
+	(*Bar)(nil),                      // 14: marketdata.v1.Bar
+	(*GetBarsResponse)(nil),          // 15: marketdata.v1.GetBarsResponse
+	(*Financial)(nil),                // 16: marketdata.v1.Financial
+	(*GetFinancialsRequest)(nil),     // 17: marketdata.v1.GetFinancialsRequest
+	(*GetFinancialsResponse)(nil),    // 18: marketdata.v1.GetFinancialsResponse
+	(*GetIndexBarsRequest)(nil),      // 19: marketdata.v1.GetIndexBarsRequest
+	(*GetIndexBarsResponse)(nil),     // 20: marketdata.v1.GetIndexBarsResponse
+	(*TradeDate)(nil),                // 21: marketdata.v1.TradeDate
+	(*GetTradeCalendarRequest)(nil),  // 22: marketdata.v1.GetTradeCalendarRequest
+	(*GetTradeCalendarResponse)(nil), // 23: marketdata.v1.GetTradeCalendarResponse
+	(*SyncRun)(nil),                  // 24: marketdata.v1.SyncRun
+	(*GetSyncRunsRequest)(nil),       // 25: marketdata.v1.GetSyncRunsRequest
+	(*GetSyncRunsResponse)(nil),      // 26: marketdata.v1.GetSyncRunsResponse
 }
 var file_marketdata_v1_marketdata_proto_depIdxs = []int32{
 	0,  // 0: marketdata.v1.SyncDailyBarsRequest.mode:type_name -> marketdata.v1.SyncDailyBarsRequest.Mode
-	11, // 1: marketdata.v1.GetBarsResponse.bars:type_name -> marketdata.v1.Bar
-	13, // 2: marketdata.v1.GetFinancialsResponse.financials:type_name -> marketdata.v1.Financial
-	11, // 3: marketdata.v1.GetIndexBarsResponse.bars:type_name -> marketdata.v1.Bar
-	18, // 4: marketdata.v1.GetTradeCalendarResponse.dates:type_name -> marketdata.v1.TradeDate
-	21, // 5: marketdata.v1.GetSyncRunsResponse.runs:type_name -> marketdata.v1.SyncRun
+	14, // 1: marketdata.v1.GetBarsResponse.bars:type_name -> marketdata.v1.Bar
+	16, // 2: marketdata.v1.GetFinancialsResponse.financials:type_name -> marketdata.v1.Financial
+	14, // 3: marketdata.v1.GetIndexBarsResponse.bars:type_name -> marketdata.v1.Bar
+	21, // 4: marketdata.v1.GetTradeCalendarResponse.dates:type_name -> marketdata.v1.TradeDate
+	24, // 5: marketdata.v1.GetSyncRunsResponse.runs:type_name -> marketdata.v1.SyncRun
 	1,  // 6: marketdata.v1.MarketDataService.HealthCheck:input_type -> marketdata.v1.HealthCheckRequest
 	3,  // 7: marketdata.v1.MarketDataService.SyncStockList:input_type -> marketdata.v1.SyncStockListRequest
 	4,  // 8: marketdata.v1.MarketDataService.SyncDailyBars:input_type -> marketdata.v1.SyncDailyBarsRequest
 	5,  // 9: marketdata.v1.MarketDataService.SyncFinancials:input_type -> marketdata.v1.SyncFinancialsRequest
 	6,  // 10: marketdata.v1.MarketDataService.SyncIndexes:input_type -> marketdata.v1.SyncIndexesRequest
-	8,  // 11: marketdata.v1.MarketDataService.GetStock:input_type -> marketdata.v1.GetStockRequest
-	10, // 12: marketdata.v1.MarketDataService.GetBars:input_type -> marketdata.v1.GetBarsRequest
-	14, // 13: marketdata.v1.MarketDataService.GetFinancials:input_type -> marketdata.v1.GetFinancialsRequest
-	16, // 14: marketdata.v1.MarketDataService.GetIndexBars:input_type -> marketdata.v1.GetIndexBarsRequest
-	19, // 15: marketdata.v1.MarketDataService.GetTradeCalendar:input_type -> marketdata.v1.GetTradeCalendarRequest
-	22, // 16: marketdata.v1.MarketDataService.GetSyncRuns:input_type -> marketdata.v1.GetSyncRunsRequest
-	2,  // 17: marketdata.v1.MarketDataService.HealthCheck:output_type -> marketdata.v1.HealthCheckResponse
-	7,  // 18: marketdata.v1.MarketDataService.SyncStockList:output_type -> marketdata.v1.SyncTriggerResponse
-	7,  // 19: marketdata.v1.MarketDataService.SyncDailyBars:output_type -> marketdata.v1.SyncTriggerResponse
-	7,  // 20: marketdata.v1.MarketDataService.SyncFinancials:output_type -> marketdata.v1.SyncTriggerResponse
-	7,  // 21: marketdata.v1.MarketDataService.SyncIndexes:output_type -> marketdata.v1.SyncTriggerResponse
-	9,  // 22: marketdata.v1.MarketDataService.GetStock:output_type -> marketdata.v1.GetStockResponse
-	12, // 23: marketdata.v1.MarketDataService.GetBars:output_type -> marketdata.v1.GetBarsResponse
-	15, // 24: marketdata.v1.MarketDataService.GetFinancials:output_type -> marketdata.v1.GetFinancialsResponse
-	17, // 25: marketdata.v1.MarketDataService.GetIndexBars:output_type -> marketdata.v1.GetIndexBarsResponse
-	20, // 26: marketdata.v1.MarketDataService.GetTradeCalendar:output_type -> marketdata.v1.GetTradeCalendarResponse
-	23, // 27: marketdata.v1.MarketDataService.GetSyncRuns:output_type -> marketdata.v1.GetSyncRunsResponse
-	17, // [17:28] is the sub-list for method output_type
-	6,  // [6:17] is the sub-list for method input_type
+	7,  // 11: marketdata.v1.MarketDataService.SyncEtfBars:input_type -> marketdata.v1.SyncEtfBarsRequest
+	8,  // 12: marketdata.v1.MarketDataService.SyncBarsByDate:input_type -> marketdata.v1.SyncBarsByDateRequest
+	9,  // 13: marketdata.v1.MarketDataService.SyncBasics:input_type -> marketdata.v1.SyncBasicsRequest
+	11, // 14: marketdata.v1.MarketDataService.GetStock:input_type -> marketdata.v1.GetStockRequest
+	13, // 15: marketdata.v1.MarketDataService.GetBars:input_type -> marketdata.v1.GetBarsRequest
+	17, // 16: marketdata.v1.MarketDataService.GetFinancials:input_type -> marketdata.v1.GetFinancialsRequest
+	19, // 17: marketdata.v1.MarketDataService.GetIndexBars:input_type -> marketdata.v1.GetIndexBarsRequest
+	22, // 18: marketdata.v1.MarketDataService.GetTradeCalendar:input_type -> marketdata.v1.GetTradeCalendarRequest
+	25, // 19: marketdata.v1.MarketDataService.GetSyncRuns:input_type -> marketdata.v1.GetSyncRunsRequest
+	2,  // 20: marketdata.v1.MarketDataService.HealthCheck:output_type -> marketdata.v1.HealthCheckResponse
+	10, // 21: marketdata.v1.MarketDataService.SyncStockList:output_type -> marketdata.v1.SyncTriggerResponse
+	10, // 22: marketdata.v1.MarketDataService.SyncDailyBars:output_type -> marketdata.v1.SyncTriggerResponse
+	10, // 23: marketdata.v1.MarketDataService.SyncFinancials:output_type -> marketdata.v1.SyncTriggerResponse
+	10, // 24: marketdata.v1.MarketDataService.SyncIndexes:output_type -> marketdata.v1.SyncTriggerResponse
+	10, // 25: marketdata.v1.MarketDataService.SyncEtfBars:output_type -> marketdata.v1.SyncTriggerResponse
+	10, // 26: marketdata.v1.MarketDataService.SyncBarsByDate:output_type -> marketdata.v1.SyncTriggerResponse
+	10, // 27: marketdata.v1.MarketDataService.SyncBasics:output_type -> marketdata.v1.SyncTriggerResponse
+	12, // 28: marketdata.v1.MarketDataService.GetStock:output_type -> marketdata.v1.GetStockResponse
+	15, // 29: marketdata.v1.MarketDataService.GetBars:output_type -> marketdata.v1.GetBarsResponse
+	18, // 30: marketdata.v1.MarketDataService.GetFinancials:output_type -> marketdata.v1.GetFinancialsResponse
+	20, // 31: marketdata.v1.MarketDataService.GetIndexBars:output_type -> marketdata.v1.GetIndexBarsResponse
+	23, // 32: marketdata.v1.MarketDataService.GetTradeCalendar:output_type -> marketdata.v1.GetTradeCalendarResponse
+	26, // 33: marketdata.v1.MarketDataService.GetSyncRuns:output_type -> marketdata.v1.GetSyncRunsResponse
+	20, // [20:34] is the sub-list for method output_type
+	6,  // [6:20] is the sub-list for method input_type
 	6,  // [6:6] is the sub-list for extension type_name
 	6,  // [6:6] is the sub-list for extension extendee
 	0,  // [0:6] is the sub-list for field type_name
@@ -1544,7 +1704,7 @@ func file_marketdata_v1_marketdata_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_marketdata_v1_marketdata_proto_rawDesc), len(file_marketdata_v1_marketdata_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   23,
+			NumMessages:   26,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

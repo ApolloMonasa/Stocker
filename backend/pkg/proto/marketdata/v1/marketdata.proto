@@ -15,6 +15,12 @@ service MarketDataService {
   rpc SyncDailyBars(SyncDailyBarsRequest) returns (SyncTriggerResponse);
   rpc SyncFinancials(SyncFinancialsRequest) returns (SyncTriggerResponse);
   rpc SyncIndexes(SyncIndexesRequest) returns (SyncTriggerResponse);
+  // ETF 标的池日线（「指数与日历」同步会顺带刷新，也可单独触发）
+  rpc SyncEtfBars(SyncEtfBarsRequest) returns (SyncTriggerResponse);
+  // 按交易日补全市场行情并链式重算复权因子（需 TUSHARE_TOKEN）；beg 空 = 从最后入库日之后补
+  rpc SyncBarsByDate(SyncBarsByDateRequest) returns (SyncTriggerResponse);
+  // 每日指标（股息率 / 市值 / 估值）。接口限 1 次/小时、5 次/天，额度不够时带上进度正常返回，不等待
+  rpc SyncBasics(SyncBasicsRequest) returns (SyncTriggerResponse);
 
   // ---- 查询类 ----
   rpc GetStock(GetStockRequest) returns (GetStockResponse);
@@ -54,6 +60,18 @@ message SyncFinancialsRequest {
 }
 
 message SyncIndexesRequest {}
+
+message SyncEtfBarsRequest {}
+
+message SyncBarsByDateRequest {
+  string beg = 1; // YYYY-MM-DD，空 = 自动续补
+  string end = 2; // 空 = 至今
+}
+
+message SyncBasicsRequest {
+  int32 max_dates = 1; // 0 = 只保证最新交易日的截面；> 0 = 本次最多调用次数（先最新截面，再从新到旧补决策日）
+  string beg = 2; // 历史补数的下限，空 = 库里最早的日线日期
+}
 
 message SyncTriggerResponse {
   int64 run_id = 1;

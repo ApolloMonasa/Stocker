@@ -95,6 +95,38 @@ func (s *Server) SyncIndexes(ctx context.Context, _ *pb.SyncIndexesRequest) (*pb
 	return &pb.SyncTriggerResponse{RunId: runID}, nil
 }
 
+func (s *Server) SyncEtfBars(ctx context.Context, _ *pb.SyncEtfBarsRequest) (*pb.SyncTriggerResponse, error) {
+	runID, err := s.Runner.RunAsync("etf_bars", func(ctx context.Context) (any, error) {
+		return nil, s.Runner.SyncEtfBars(ctx)
+	})
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "%v", err)
+	}
+	return &pb.SyncTriggerResponse{RunId: runID}, nil
+}
+
+func (s *Server) SyncBarsByDate(ctx context.Context, req *pb.SyncBarsByDateRequest) (*pb.SyncTriggerResponse, error) {
+	beg, end := req.GetBeg(), req.GetEnd()
+	runID, err := s.Runner.RunAsync("bars_by_date", func(ctx context.Context) (any, error) {
+		return nil, s.Runner.SyncDailyByDate(ctx, beg, end)
+	})
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "%v", err)
+	}
+	return &pb.SyncTriggerResponse{RunId: runID}, nil
+}
+
+func (s *Server) SyncBasics(ctx context.Context, req *pb.SyncBasicsRequest) (*pb.SyncTriggerResponse, error) {
+	maxDates, beg := int(req.GetMaxDates()), req.GetBeg()
+	runID, err := s.Runner.RunAsync("basics", func(ctx context.Context) (any, error) {
+		return nil, s.Runner.SyncBasics(ctx, maxDates, beg)
+	})
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "%v", err)
+	}
+	return &pb.SyncTriggerResponse{RunId: runID}, nil
+}
+
 // ---- 查询类 ----
 
 func (s *Server) GetStock(ctx context.Context, req *pb.GetStockRequest) (*pb.GetStockResponse, error) {

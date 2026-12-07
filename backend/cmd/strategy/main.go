@@ -1,6 +1,6 @@
 // strategy 服务：多因子打分、周度推荐生成、绩效跟踪与回测。
 //
-// 常驻模式：go run ./cmd/strategy（gRPC :9092 + 周五收盘后推荐 cron + 交易日绩效跟踪 cron）
+// 常驻模式：go run ./cmd/strategy（gRPC :9092 + 交易日收盘后的推荐 cron（按周末 / 月末判断）+ 绩效跟踪 cron）
 // 一次性模式：go run ./cmd/strategy -run（立即生成本周推荐，跑完退出，测试用）
 package main
 
@@ -26,11 +26,16 @@ import (
 
 func main() {
 	runOnce := flag.Bool("run", false, "立即生成一次推荐后退出")
-	strategyCode := flag.String("strategy", "multi_factor", "策略: multi_factor|logreg|gbdt")
+	strategyCode := flag.String("strategy", "multi_factor", "策略代码：multi_factor|logreg|gbdt 或社区选股策略（如 low_vol、div_lowvol），见 strategies 表")
 	flag.Parse()
 
 	logg := logger.New("strategy")
 	cfg := config.LoadStrategy()
+
+	// 须在 goroutine 启动前固定时区（桌面打包经 TZ_NAME 指定北京时间；未设置则沿用系统时区）
+	if err := config.ApplyTimezone(); err != nil {
+		log.Fatalf("apply timezone: %v", err)
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -43,6 +48,11 @@ func main() {
 		log.Fatalf("migrate: %v", err)
 	}
 	srv := strategy.New(logg, db, cfg)
+
+	// 把代码内的策略注册表同步进 strategies 表（新增行写默认参数，已有行只刷新展示信息）
+	if err := srv.EnsureStrategies(ctx); err != nil {
+		log.Fatalf("注册策略: %v", err)
+	}
 
 	if *runOnce {
 		res, err := srv.RunStrategyInternal(ctx, *strategyCode)
@@ -76,8 +86,10 @@ func main() {
 	logg.Info("strategy stopped")
 }
 
-// startCrons 周度推荐（周五收盘后）+ 绩效跟踪（交易日收盘后）。
-// 调度口径见 docs/data-conventions.md 第 3/4 节。
+// startCrons 推荐生成 + 绩效跟踪（均为交易日收盘后）。
+// 调度口径见 docs/data-conventions.md 第 3/4 节：推荐生成的 cron 每个交易日都会触发，
+// 由 RunDueStrategies 判断当天是否为周末 / 月末——周度策略在其所在周的最后一个交易日运行，
+// 月度策略在每月最后一个交易日运行（不一定是周五），非决策日直接跳过。
 func startCrons(ctx context.Context, logg *slog.Logger, srv *strategy.Server, cfg config.Strategy) {
 	c := cron.New(cron.WithLocation(time.Local))
 
@@ -85,10 +97,19 @@ func startCrons(ctx context.Context, logg *slog.Logger, srv *strategy.Server, cf
 		if ctx.Err() != nil {
 			return
 		}
-		bgCtx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		bgCtx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 		defer cancel()
-		if _, err := srv.RunStrategyInternal(bgCtx, "multi_factor"); err != nil {
+		res, err := srv.RunDueStrategies(bgCtx)
+		if err != nil {
 			logg.Error("scheduled strategy run failed", "error", err)
+			return
+		}
+		for _, r := range res {
+			if r.Skipped != "" {
+				logg.Warn("scheduled strategy skipped", "week", r.Week, "recommended", r.Recommended, "detail", r.Skipped)
+			} else {
+				logg.Info("scheduled strategy run finished", "run_id", r.RunID, "week", r.Week, "recommended", r.Recommended, "note", r.Note)
+			}
 		}
 	}); err != nil {
 		log.Printf("add run cron: %v", err)

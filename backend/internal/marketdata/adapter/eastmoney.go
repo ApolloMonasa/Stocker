@@ -307,6 +307,19 @@ func (e *Eastmoney) StockHfqCloses(ctx context.Context, market int, code, beg, e
 	return m, nil
 }
 
+// StockQfqCloses 前复权收盘价（fqt=1）。
+func (e *Eastmoney) StockQfqCloses(ctx context.Context, market int, code, beg, end string) (map[string]float64, error) {
+	rows, err := e.emKlines(ctx, secid(market, code), beg, end, 1, false)
+	if err != nil {
+		return nil, err
+	}
+	m := make(map[string]float64, len(rows))
+	for _, r := range rows {
+		m[r.Date] = r.Close
+	}
+	return m, nil
+}
+
 // IndexKlines 沪深指数 market=1。指数无复权（fqt=0）。
 func (e *Eastmoney) IndexKlines(ctx context.Context, indexCode, beg, end string) ([]KlineRow, error) {
 	return e.emKlines(ctx, secid(1, indexCode), beg, end, 0, true)

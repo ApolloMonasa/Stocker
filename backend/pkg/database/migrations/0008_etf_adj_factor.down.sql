@@ -1,0 +1,1 @@
+ALTER TABLE etf_bars DROP COLUMN IF EXISTS adj_factor;

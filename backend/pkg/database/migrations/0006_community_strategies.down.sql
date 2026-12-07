@@ -1,0 +1,11 @@
+ALTER TABLE strategies
+    DROP COLUMN IF EXISTS kind,
+    DROP COLUMN IF EXISTS category,
+    DROP COLUMN IF EXISTS rebalance,
+    DROP COLUMN IF EXISTS description,
+    DROP COLUMN IF EXISTS source,
+    DROP COLUMN IF EXISTS rule,
+    DROP COLUMN IF EXISTS risk;
+DROP TABLE IF EXISTS stock_basics;
+DROP TABLE IF EXISTS etf_bars;
+ALTER TABLE daily_bars DROP COLUMN IF EXISTS pre_close;

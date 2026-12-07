@@ -53,9 +53,16 @@ type FactorFields struct {
 	MktTurnTrend map[string]float64
 }
 
+// FactorOptions 截面因子表的可选行为（策略参数驱动）。
+type FactorOptions struct {
+	// Neutralize 因子中性化模式：NeutralizeNone（默认，行为兼容）或
+	// NeutralizeStyleIndustry（原始值截面回归剥离规模代理与行业后取残差，再做分位）。
+	Neutralize string
+}
+
 // computeFactorFields 计算某决策日的截面因子表（口径与等权策略一致）。
 // benchRet：沪深300 日收益（date -> ret），用于特质波动率；可为 nil（该因子记 NaN）。
-func (s *Server) computeFactorFields(series map[string]*StockSeries, reports map[string][]Report, dataDate string, benchRet map[string]float64) *FactorFields {
+func (s *Server) computeFactorFields(series map[string]*StockSeries, reports map[string][]Report, dataDate string, benchRet map[string]float64, opts FactorOptions) *FactorFields {
 	pool := make(map[string]*StockSeries)
 	for code, ss := range series {
 		if s.passPoolFilter(ss, dataDate) {
@@ -118,10 +125,6 @@ func (s *Server) computeFactorFields(series map[string]*StockSeries, reports map
 	}
 
 	byIndustry := groupCodes(pool)
-	codes := make([]string, 0, len(pool))
-	for c := range raw {
-		codes = append(codes, c)
-	}
 
 	fields := &FactorFields{Pool: pool, Raw: raw,
 		Ind: make(map[string]map[string]float64, len(raw)),
@@ -132,15 +135,25 @@ func (s *Server) computeFactorFields(series map[string]*StockSeries, reports map
 		fields.Mkt[c] = make(map[string]float64, len(groupPicks))
 	}
 
+	// 因子中性化（可选）：对每个底层指标在全截面做一次回归取残差，
+	// 之后的全市场/行业内分位均基于残差值——回归必须用全截面，行业子集内
+	// 重新回归会使哑变量退化，故子集只做值过滤（见 subsetVals）。
+	nz := buildStyleNeutralizer(opts.Neutralize, pool, raw)
+
 	for group, picks := range groupPicks {
+		// 每个底层指标：全截面原始值 →（可选）中性化残差
+		pickVals := make([]map[string]float64, len(picks))
+		for i, p := range picks {
+			pickVals[i] = nz.apply(mapPick(raw, p.pick))
+		}
 		// 全市场分位：组内多指标取分位均值
 		var mktVals map[string]float64
 		if len(picks) == 1 {
-			mktVals = groupScore(mapPick(raw, picks[0].pick), picks[0].higherBetter)
+			mktVals = groupScore(pickVals[0], picks[0].higherBetter)
 		} else {
 			rs := make([]map[string]float64, len(picks))
 			for i, p := range picks {
-				rs[i] = groupScore(mapPick(raw, p.pick), p.higherBetter)
+				rs[i] = groupScore(pickVals[i], p.higherBetter)
 			}
 			mktVals = avgRanks(rs)
 		}
@@ -155,19 +168,13 @@ func (s *Server) computeFactorFields(series map[string]*StockSeries, reports map
 				}
 				continue
 			}
-			subRaw := make(map[string]RawFactors, len(indCodes))
-			for _, c := range indCodes {
-				if f, ok := raw[c]; ok {
-					subRaw[c] = f
-				}
-			}
 			var indVals map[string]float64
 			if len(picks) == 1 {
-				indVals = groupScore(mapPick(subRaw, picks[0].pick), picks[0].higherBetter)
+				indVals = groupScore(subsetVals(pickVals[0], indCodes), picks[0].higherBetter)
 			} else {
 				rs := make([]map[string]float64, len(picks))
 				for i, p := range picks {
-					rs[i] = groupScore(mapPick(subRaw, p.pick), p.higherBetter)
+					rs[i] = groupScore(subsetVals(pickVals[i], indCodes), p.higherBetter)
 				}
 				indVals = avgRanks(rs)
 			}
@@ -269,6 +276,17 @@ func mapPick(raw map[string]RawFactors, pick func(RawFactors) float64) map[strin
 	out := make(map[string]float64, len(raw))
 	for c, f := range raw {
 		out[c] = pick(f)
+	}
+	return out
+}
+
+// subsetVals 从全截面值表中过滤行业子集（与 mapPick(subRaw) 等价，供中性化后复用同一组残差）。
+func subsetVals(vals map[string]float64, codes []string) map[string]float64 {
+	out := make(map[string]float64, len(codes))
+	for _, c := range codes {
+		if v, ok := vals[c]; ok {
+			out[c] = v
+		}
 	}
 	return out
 }

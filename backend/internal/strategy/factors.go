@@ -16,10 +16,15 @@ var factorGroups = []string{"momentum_20", "momentum_60", "value", "quality", "g
 
 // StockSeries 一只股票的加载后序列（前复权）。
 type StockSeries struct {
-	Stock   database.Stock
-	Dates   []string
-	Closes  []float64 // 前复权
-	Amount  []float64 // 元（原始）
+	Stock  database.Stock
+	Dates  []string
+	Closes []float64 // 前复权
+	Amount []float64 // 元（原始）
+	// 以下仅 loadSeriesOHLCV 填充（技术面策略需要，其余路径为空）
+	Opens   []float64 // 前复权
+	Highs   []float64 // 前复权
+	Lows    []float64 // 前复权
+	Vols    []float64 // 成交量（股，原始）
 	factors []float64 // 原始复权因子（加载过程临时使用，flush 后置 nil）
 }
 
@@ -148,16 +153,6 @@ func groupScore(vals map[string]float64, higherBetter bool) map[string]float64 {
 		}
 	}
 	return ranks
-}
-
-func avg2(a, b float64) float64 {
-	if math.IsNaN(a) {
-		return b
-	}
-	if math.IsNaN(b) {
-		return a
-	}
-	return (a + b) / 2
 }
 
 // mean 样本均值（忽略 NaN；全 NaN 返回 NaN）。

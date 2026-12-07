@@ -66,7 +66,7 @@ type OptimizeResult struct {
 
 // weeklyReturns 按公共时间线对齐的周收益（NaN = 该股该周无观测）。
 type weeklyReturns struct {
-	weeks []string   // "2026-W38" 升序
+	weeks []string    // "2026-W38" 升序
 	rets  [][]float64 // [股票][周] 周收益，已 winsorize
 	means []float64
 }

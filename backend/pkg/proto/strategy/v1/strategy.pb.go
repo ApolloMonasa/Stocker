@@ -151,6 +151,7 @@ type RunStrategyResponse struct {
 	RunId         int64                  `protobuf:"varint,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
 	Week          string                 `protobuf:"bytes,2,opt,name=week,proto3" json:"week,omitempty"`                // 如 2026-W38
 	Recommended   int32                  `protobuf:"varint,3,opt,name=recommended,proto3" json:"recommended,omitempty"` // 本期推荐数量
+	Message       string                 `protobuf:"bytes,4,opt,name=message,proto3" json:"message,omitempty"`          // 幂等命中或月度策略未到调仓日时的说明（可空）
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -204,6 +205,13 @@ func (x *RunStrategyResponse) GetRecommended() int32 {
 		return x.Recommended
 	}
 	return 0
+}
+
+func (x *RunStrategyResponse) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
 }
 
 type GetRecommendationsRequest struct {
@@ -572,6 +580,7 @@ func (x *WeekPerformance) GetWinRateMonth() float64 {
 
 type GetPerformanceSummaryRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
+	StrategyCode  string                 `protobuf:"bytes,1,opt,name=strategy_code,json=strategyCode,proto3" json:"strategy_code,omitempty"` // 空 = multi_factor
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -604,6 +613,13 @@ func (x *GetPerformanceSummaryRequest) ProtoReflect() protoreflect.Message {
 // Deprecated: Use GetPerformanceSummaryRequest.ProtoReflect.Descriptor instead.
 func (*GetPerformanceSummaryRequest) Descriptor() ([]byte, []int) {
 	return file_strategy_v1_strategy_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *GetPerformanceSummaryRequest) GetStrategyCode() string {
+	if x != nil {
+		return x.StrategyCode
+	}
+	return ""
 }
 
 type GetPerformanceSummaryResponse struct {
@@ -893,8 +909,23 @@ type RunBacktestResponse struct {
 	WinRate         float64                `protobuf:"fixed64,7,opt,name=win_rate,json=winRate,proto3" json:"win_rate,omitempty"`                         // 周度胜率 0~1
 	BenchmarkReturn float64                `protobuf:"fixed64,8,opt,name=benchmark_return,json=benchmarkReturn,proto3" json:"benchmark_return,omitempty"` // 百分数
 	Sharpe          float64                `protobuf:"fixed64,9,opt,name=sharpe,proto3" json:"sharpe,omitempty"`                                          // 年化夏普（周收益年化）
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// 「每 N 个交易日检查一次」的 ETF 策略：检查日整体平移 0 ~ N-1 个交易日时各自的区间收益（百分数）。
+	// 第 1 个是本系统检查日历的结果（与 total_return 相同）；其余说明结果对检查日的起点有多敏感。
+	// 只在回测成功且 N > 1 时返回。
+	PhaseReturns []float64 `protobuf:"fixed64,10,rep,packed,name=phase_returns,json=phaseReturns,proto3" json:"phase_returns,omitempty"`
+	// 「换一批股票」的对照（仅选股类策略）：每个决策日从进入排序的全部候选里等概率随机抽取与实际持仓同样只数，
+	// 重复 30 次的区间收益（百分数，升序）。只筛不排的策略（满足条件的有几百只、只买 10 只）单次回测的数字
+	// 主要反映挑中了哪几只；规则的结果落在这个区间里，说明换个挑法结果差不多，落在区间外才说明选股规则起了作用。
+	// 每个决策日的候选都不多于持仓数时为空。
+	RandomReturns []float64 `protobuf:"fixed64,11,rep,packed,name=random_returns,json=randomReturns,proto3" json:"random_returns,omitempty"`
+	// 随机对照里每个决策日进入排序的候选平均数（"几百只里挑 10 只"的那个"几百"）；没有随机对照时为 0。
+	RandomCandidates int32 `protobuf:"varint,12,opt,name=random_candidates,json=randomCandidates,proto3" json:"random_candidates,omitempty"`
+	// 撮合的可成交性（仅选股类策略）：调仓日开盘涨停（或停牌）买不进的笔数——这部分资金空置到下次调仓；
+	// 调仓日没能按期卖出的持仓数（停牌、开盘跌停；同一只只在第一次没卖掉时记一笔）——之后每个交易日开盘再试。
+	BlockedBuys   int32 `protobuf:"varint,13,opt,name=blocked_buys,json=blockedBuys,proto3" json:"blocked_buys,omitempty"`
+	DeferredSells int32 `protobuf:"varint,14,opt,name=deferred_sells,json=deferredSells,proto3" json:"deferred_sells,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RunBacktestResponse) Reset() {
@@ -986,6 +1017,41 @@ func (x *RunBacktestResponse) GetBenchmarkReturn() float64 {
 func (x *RunBacktestResponse) GetSharpe() float64 {
 	if x != nil {
 		return x.Sharpe
+	}
+	return 0
+}
+
+func (x *RunBacktestResponse) GetPhaseReturns() []float64 {
+	if x != nil {
+		return x.PhaseReturns
+	}
+	return nil
+}
+
+func (x *RunBacktestResponse) GetRandomReturns() []float64 {
+	if x != nil {
+		return x.RandomReturns
+	}
+	return nil
+}
+
+func (x *RunBacktestResponse) GetRandomCandidates() int32 {
+	if x != nil {
+		return x.RandomCandidates
+	}
+	return 0
+}
+
+func (x *RunBacktestResponse) GetBlockedBuys() int32 {
+	if x != nil {
+		return x.BlockedBuys
+	}
+	return 0
+}
+
+func (x *RunBacktestResponse) GetDeferredSells() int32 {
+	if x != nil {
+		return x.DeferredSells
 	}
 	return 0
 }
@@ -1462,6 +1528,1717 @@ func (x *GetStrategyRunsResponse) GetRuns() []*StrategyRun {
 	return nil
 }
 
+type MetricDef struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Key           string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"` // 推荐明细（factors）里的键
+	Label         string                 `protobuf:"bytes,2,opt,name=label,proto3" json:"label,omitempty"`
+	Unit          string                 `protobuf:"bytes,3,opt,name=unit,proto3" json:"unit,omitempty"` // "%" | "亿" | ""（原值）
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MetricDef) Reset() {
+	*x = MetricDef{}
+	mi := &file_strategy_v1_strategy_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MetricDef) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MetricDef) ProtoMessage() {}
+
+func (x *MetricDef) ProtoReflect() protoreflect.Message {
+	mi := &file_strategy_v1_strategy_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MetricDef.ProtoReflect.Descriptor instead.
+func (*MetricDef) Descriptor() ([]byte, []int) {
+	return file_strategy_v1_strategy_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *MetricDef) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *MetricDef) GetLabel() string {
+	if x != nil {
+		return x.Label
+	}
+	return ""
+}
+
+func (x *MetricDef) GetUnit() string {
+	if x != nil {
+		return x.Unit
+	}
+	return ""
+}
+
+type EtfHolding struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Code          string                 `protobuf:"bytes,1,opt,name=code,proto3" json:"code,omitempty"`
+	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Weight        float64                `protobuf:"fixed64,3,opt,name=weight,proto3" json:"weight,omitempty"` // 目标权重，和为 1
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EtfHolding) Reset() {
+	*x = EtfHolding{}
+	mi := &file_strategy_v1_strategy_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EtfHolding) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EtfHolding) ProtoMessage() {}
+
+func (x *EtfHolding) ProtoReflect() protoreflect.Message {
+	mi := &file_strategy_v1_strategy_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EtfHolding.ProtoReflect.Descriptor instead.
+func (*EtfHolding) Descriptor() ([]byte, []int) {
+	return file_strategy_v1_strategy_proto_rawDescGZIP(), []int{23}
+}
+
+func (x *EtfHolding) GetCode() string {
+	if x != nil {
+		return x.Code
+	}
+	return ""
+}
+
+func (x *EtfHolding) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *EtfHolding) GetWeight() float64 {
+	if x != nil {
+		return x.Weight
+	}
+	return 0
+}
+
+// EtfSignal ETF 策略的目标持仓：date 为信号日（下一交易日开盘执行）。
+type EtfSignal struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Date          string                 `protobuf:"bytes,1,opt,name=date,proto3" json:"date,omitempty"`
+	Kind          string                 `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"` // asset | cash | fallback | weights | grid
+	Assets        []*EtfHolding          `protobuf:"bytes,3,rep,name=assets,proto3" json:"assets,omitempty"`
+	Note          string                 `protobuf:"bytes,4,opt,name=note,proto3" json:"note,omitempty"`                                                                                   // 信号说明
+	Metrics       map[string]float64     `protobuf:"bytes,5,rep,name=metrics,proto3" json:"metrics,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"fixed64,2,opt,name=value"` // 信号指标
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EtfSignal) Reset() {
+	*x = EtfSignal{}
+	mi := &file_strategy_v1_strategy_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EtfSignal) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EtfSignal) ProtoMessage() {}
+
+func (x *EtfSignal) ProtoReflect() protoreflect.Message {
+	mi := &file_strategy_v1_strategy_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EtfSignal.ProtoReflect.Descriptor instead.
+func (*EtfSignal) Descriptor() ([]byte, []int) {
+	return file_strategy_v1_strategy_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *EtfSignal) GetDate() string {
+	if x != nil {
+		return x.Date
+	}
+	return ""
+}
+
+func (x *EtfSignal) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *EtfSignal) GetAssets() []*EtfHolding {
+	if x != nil {
+		return x.Assets
+	}
+	return nil
+}
+
+func (x *EtfSignal) GetNote() string {
+	if x != nil {
+		return x.Note
+	}
+	return ""
+}
+
+func (x *EtfSignal) GetMetrics() map[string]float64 {
+	if x != nil {
+		return x.Metrics
+	}
+	return nil
+}
+
+type BacktestSummary struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	Ok              bool                   `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
+	Message         string                 `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
+	StartDate       string                 `protobuf:"bytes,3,opt,name=start_date,json=startDate,proto3" json:"start_date,omitempty"`
+	EndDate         string                 `protobuf:"bytes,4,opt,name=end_date,json=endDate,proto3" json:"end_date,omitempty"`
+	TotalReturn     float64                `protobuf:"fixed64,5,opt,name=total_return,json=totalReturn,proto3" json:"total_return,omitempty"` // 百分数
+	AnnualReturn    float64                `protobuf:"fixed64,6,opt,name=annual_return,json=annualReturn,proto3" json:"annual_return,omitempty"`
+	MaxDrawdown     float64                `protobuf:"fixed64,7,opt,name=max_drawdown,json=maxDrawdown,proto3" json:"max_drawdown,omitempty"` // 正数百分数
+	WinRate         float64                `protobuf:"fixed64,8,opt,name=win_rate,json=winRate,proto3" json:"win_rate,omitempty"`             // 周度胜率 0~1
+	BenchmarkReturn float64                `protobuf:"fixed64,9,opt,name=benchmark_return,json=benchmarkReturn,proto3" json:"benchmark_return,omitempty"`
+	Sharpe          float64                `protobuf:"fixed64,10,opt,name=sharpe,proto3" json:"sharpe,omitempty"`
+	PhaseReturns    []float64              `protobuf:"fixed64,11,rep,packed,name=phase_returns,json=phaseReturns,proto3" json:"phase_returns,omitempty"` // 同 RunBacktestResponse.phase_returns
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *BacktestSummary) Reset() {
+	*x = BacktestSummary{}
+	mi := &file_strategy_v1_strategy_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BacktestSummary) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BacktestSummary) ProtoMessage() {}
+
+func (x *BacktestSummary) ProtoReflect() protoreflect.Message {
+	mi := &file_strategy_v1_strategy_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BacktestSummary.ProtoReflect.Descriptor instead.
+func (*BacktestSummary) Descriptor() ([]byte, []int) {
+	return file_strategy_v1_strategy_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *BacktestSummary) GetOk() bool {
+	if x != nil {
+		return x.Ok
+	}
+	return false
+}
+
+func (x *BacktestSummary) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+func (x *BacktestSummary) GetStartDate() string {
+	if x != nil {
+		return x.StartDate
+	}
+	return ""
+}
+
+func (x *BacktestSummary) GetEndDate() string {
+	if x != nil {
+		return x.EndDate
+	}
+	return ""
+}
+
+func (x *BacktestSummary) GetTotalReturn() float64 {
+	if x != nil {
+		return x.TotalReturn
+	}
+	return 0
+}
+
+func (x *BacktestSummary) GetAnnualReturn() float64 {
+	if x != nil {
+		return x.AnnualReturn
+	}
+	return 0
+}
+
+func (x *BacktestSummary) GetMaxDrawdown() float64 {
+	if x != nil {
+		return x.MaxDrawdown
+	}
+	return 0
+}
+
+func (x *BacktestSummary) GetWinRate() float64 {
+	if x != nil {
+		return x.WinRate
+	}
+	return 0
+}
+
+func (x *BacktestSummary) GetBenchmarkReturn() float64 {
+	if x != nil {
+		return x.BenchmarkReturn
+	}
+	return 0
+}
+
+func (x *BacktestSummary) GetSharpe() float64 {
+	if x != nil {
+		return x.Sharpe
+	}
+	return 0
+}
+
+func (x *BacktestSummary) GetPhaseReturns() []float64 {
+	if x != nil {
+		return x.PhaseReturns
+	}
+	return nil
+}
+
+type StrategyInfo struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Code          string                 `protobuf:"bytes,1,opt,name=code,proto3" json:"code,omitempty"`
+	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Kind          string                 `protobuf:"bytes,3,opt,name=kind,proto3" json:"kind,omitempty"` // stock | etf | event
+	Category      string                 `protobuf:"bytes,4,opt,name=category,proto3" json:"category,omitempty"`
+	CategoryLabel string                 `protobuf:"bytes,5,opt,name=category_label,json=categoryLabel,proto3" json:"category_label,omitempty"`
+	Description   string                 `protobuf:"bytes,6,opt,name=description,proto3" json:"description,omitempty"`
+	Source        string                 `protobuf:"bytes,7,opt,name=source,proto3" json:"source,omitempty"`
+	Rule          string                 `protobuf:"bytes,8,opt,name=rule,proto3" json:"rule,omitempty"`
+	Risk          string                 `protobuf:"bytes,9,opt,name=risk,proto3" json:"risk,omitempty"`
+	Rebalance     string                 `protobuf:"bytes,10,opt,name=rebalance,proto3" json:"rebalance,omitempty"` // weekly | monthly | daily
+	Enabled       bool                   `protobuf:"varint,11,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	Scheduled     bool                   `protobuf:"varint,12,opt,name=scheduled,proto3" json:"scheduled,omitempty"`                        // 是否随定时任务自动运行
+	NeedsBasics   bool                   `protobuf:"varint,13,opt,name=needs_basics,json=needsBasics,proto3" json:"needs_basics,omitempty"` // 依赖每日指标（股息率 / 市值）
+	BasicsReady   bool                   `protobuf:"varint,14,opt,name=basics_ready,json=basicsReady,proto3" json:"basics_ready,omitempty"` // 所需数据是否已入库
+	LastWeek      string                 `protobuf:"bytes,15,opt,name=last_week,json=lastWeek,proto3" json:"last_week,omitempty"`           // 选股类：最近一期推荐的周
+	LastCount     int32                  `protobuf:"varint,16,opt,name=last_count,json=lastCount,proto3" json:"last_count,omitempty"`
+	Metrics       []*MetricDef           `protobuf:"bytes,17,rep,name=metrics,proto3" json:"metrics,omitempty"`
+	Primary       string                 `protobuf:"bytes,18,opt,name=primary,proto3" json:"primary,omitempty"`
+	Signal        *EtfSignal             `protobuf:"bytes,19,opt,name=signal,proto3" json:"signal,omitempty"`                                 // ETF 类：当前目标
+	BacktestYear  *BacktestSummary       `protobuf:"bytes,20,opt,name=backtest_year,json=backtestYear,proto3" json:"backtest_year,omitempty"` // ETF 类：近一年回测概览
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StrategyInfo) Reset() {
+	*x = StrategyInfo{}
+	mi := &file_strategy_v1_strategy_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StrategyInfo) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StrategyInfo) ProtoMessage() {}
+
+func (x *StrategyInfo) ProtoReflect() protoreflect.Message {
+	mi := &file_strategy_v1_strategy_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StrategyInfo.ProtoReflect.Descriptor instead.
+func (*StrategyInfo) Descriptor() ([]byte, []int) {
+	return file_strategy_v1_strategy_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *StrategyInfo) GetCode() string {
+	if x != nil {
+		return x.Code
+	}
+	return ""
+}
+
+func (x *StrategyInfo) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *StrategyInfo) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *StrategyInfo) GetCategory() string {
+	if x != nil {
+		return x.Category
+	}
+	return ""
+}
+
+func (x *StrategyInfo) GetCategoryLabel() string {
+	if x != nil {
+		return x.CategoryLabel
+	}
+	return ""
+}
+
+func (x *StrategyInfo) GetDescription() string {
+	if x != nil {
+		return x.Description
+	}
+	return ""
+}
+
+func (x *StrategyInfo) GetSource() string {
+	if x != nil {
+		return x.Source
+	}
+	return ""
+}
+
+func (x *StrategyInfo) GetRule() string {
+	if x != nil {
+		return x.Rule
+	}
+	return ""
+}
+
+func (x *StrategyInfo) GetRisk() string {
+	if x != nil {
+		return x.Risk
+	}
+	return ""
+}
+
+func (x *StrategyInfo) GetRebalance() string {
+	if x != nil {
+		return x.Rebalance
+	}
+	return ""
+}
+
+func (x *StrategyInfo) GetEnabled() bool {
+	if x != nil {
+		return x.Enabled
+	}
+	return false
+}
+
+func (x *StrategyInfo) GetScheduled() bool {
+	if x != nil {
+		return x.Scheduled
+	}
+	return false
+}
+
+func (x *StrategyInfo) GetNeedsBasics() bool {
+	if x != nil {
+		return x.NeedsBasics
+	}
+	return false
+}
+
+func (x *StrategyInfo) GetBasicsReady() bool {
+	if x != nil {
+		return x.BasicsReady
+	}
+	return false
+}
+
+func (x *StrategyInfo) GetLastWeek() string {
+	if x != nil {
+		return x.LastWeek
+	}
+	return ""
+}
+
+func (x *StrategyInfo) GetLastCount() int32 {
+	if x != nil {
+		return x.LastCount
+	}
+	return 0
+}
+
+func (x *StrategyInfo) GetMetrics() []*MetricDef {
+	if x != nil {
+		return x.Metrics
+	}
+	return nil
+}
+
+func (x *StrategyInfo) GetPrimary() string {
+	if x != nil {
+		return x.Primary
+	}
+	return ""
+}
+
+func (x *StrategyInfo) GetSignal() *EtfSignal {
+	if x != nil {
+		return x.Signal
+	}
+	return nil
+}
+
+func (x *StrategyInfo) GetBacktestYear() *BacktestSummary {
+	if x != nil {
+		return x.BacktestYear
+	}
+	return nil
+}
+
+type ListStrategiesRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListStrategiesRequest) Reset() {
+	*x = ListStrategiesRequest{}
+	mi := &file_strategy_v1_strategy_proto_msgTypes[27]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListStrategiesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListStrategiesRequest) ProtoMessage() {}
+
+func (x *ListStrategiesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_strategy_v1_strategy_proto_msgTypes[27]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListStrategiesRequest.ProtoReflect.Descriptor instead.
+func (*ListStrategiesRequest) Descriptor() ([]byte, []int) {
+	return file_strategy_v1_strategy_proto_rawDescGZIP(), []int{27}
+}
+
+type ListStrategiesResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Strategies    []*StrategyInfo        `protobuf:"bytes,1,rep,name=strategies,proto3" json:"strategies,omitempty"`
+	Basics        *BasicsStatus          `protobuf:"bytes,2,opt,name=basics,proto3" json:"basics,omitempty"` // 每日指标的覆盖进度，依赖它的策略据此提示
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListStrategiesResponse) Reset() {
+	*x = ListStrategiesResponse{}
+	mi := &file_strategy_v1_strategy_proto_msgTypes[28]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListStrategiesResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListStrategiesResponse) ProtoMessage() {}
+
+func (x *ListStrategiesResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_strategy_v1_strategy_proto_msgTypes[28]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListStrategiesResponse.ProtoReflect.Descriptor instead.
+func (*ListStrategiesResponse) Descriptor() ([]byte, []int) {
+	return file_strategy_v1_strategy_proto_rawDescGZIP(), []int{28}
+}
+
+func (x *ListStrategiesResponse) GetStrategies() []*StrategyInfo {
+	if x != nil {
+		return x.Strategies
+	}
+	return nil
+}
+
+func (x *ListStrategiesResponse) GetBasics() *BasicsStatus {
+	if x != nil {
+		return x.Basics
+	}
+	return nil
+}
+
+// BasicsStatus 每日指标（股息率 / 市值）截面补到了哪一步。
+// Tushare 对该接口限 1 次/小时、5 次/天（被拒的调用同样计数），历史决策日由系统自动逐日补齐。
+type BasicsStatus struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Latest        string                 `protobuf:"bytes,1,opt,name=latest,proto3" json:"latest,omitempty"`                               // 最新一个已有完整截面的交易日（空 = 还没有任何截面）
+	Snapshots     int32                  `protobuf:"varint,2,opt,name=snapshots,proto3" json:"snapshots,omitempty"`                        // 已有完整截面的日期数
+	Candidates    int32                  `protobuf:"varint,3,opt,name=candidates,proto3" json:"candidates,omitempty"`                      // 需要补的决策日总数（每周、每月的最后一个交易日）
+	Have          int32                  `protobuf:"varint,4,opt,name=have,proto3" json:"have,omitempty"`                                  // 其中已有完整截面的个数
+	RecentCalls   int32                  `protobuf:"varint,5,opt,name=recent_calls,json=recentCalls,proto3" json:"recent_calls,omitempty"` // 最近 24 小时已调用次数（含被拒的）
+	MaxPerDay     int32                  `protobuf:"varint,6,opt,name=max_per_day,json=maxPerDay,proto3" json:"max_per_day,omitempty"`     // 每天调用上限
+	NextCallAt    string                 `protobuf:"bytes,7,opt,name=next_call_at,json=nextCallAt,proto3" json:"next_call_at,omitempty"`   // 下次可调用时间；空 = 现在就可以
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BasicsStatus) Reset() {
+	*x = BasicsStatus{}
+	mi := &file_strategy_v1_strategy_proto_msgTypes[29]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BasicsStatus) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BasicsStatus) ProtoMessage() {}
+
+func (x *BasicsStatus) ProtoReflect() protoreflect.Message {
+	mi := &file_strategy_v1_strategy_proto_msgTypes[29]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BasicsStatus.ProtoReflect.Descriptor instead.
+func (*BasicsStatus) Descriptor() ([]byte, []int) {
+	return file_strategy_v1_strategy_proto_rawDescGZIP(), []int{29}
+}
+
+func (x *BasicsStatus) GetLatest() string {
+	if x != nil {
+		return x.Latest
+	}
+	return ""
+}
+
+func (x *BasicsStatus) GetSnapshots() int32 {
+	if x != nil {
+		return x.Snapshots
+	}
+	return 0
+}
+
+func (x *BasicsStatus) GetCandidates() int32 {
+	if x != nil {
+		return x.Candidates
+	}
+	return 0
+}
+
+func (x *BasicsStatus) GetHave() int32 {
+	if x != nil {
+		return x.Have
+	}
+	return 0
+}
+
+func (x *BasicsStatus) GetRecentCalls() int32 {
+	if x != nil {
+		return x.RecentCalls
+	}
+	return 0
+}
+
+func (x *BasicsStatus) GetMaxPerDay() int32 {
+	if x != nil {
+		return x.MaxPerDay
+	}
+	return 0
+}
+
+func (x *BasicsStatus) GetNextCallAt() string {
+	if x != nil {
+		return x.NextCallAt
+	}
+	return ""
+}
+
+type GetEtfStrategyRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Code          string                 `protobuf:"bytes,1,opt,name=code,proto3" json:"code,omitempty"`
+	StartDate     string                 `protobuf:"bytes,2,opt,name=start_date,json=startDate,proto3" json:"start_date,omitempty"` // 空 = 近一年
+	EndDate       string                 `protobuf:"bytes,3,opt,name=end_date,json=endDate,proto3" json:"end_date,omitempty"`       // 空 = 至今
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetEtfStrategyRequest) Reset() {
+	*x = GetEtfStrategyRequest{}
+	mi := &file_strategy_v1_strategy_proto_msgTypes[30]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetEtfStrategyRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetEtfStrategyRequest) ProtoMessage() {}
+
+func (x *GetEtfStrategyRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_strategy_v1_strategy_proto_msgTypes[30]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetEtfStrategyRequest.ProtoReflect.Descriptor instead.
+func (*GetEtfStrategyRequest) Descriptor() ([]byte, []int) {
+	return file_strategy_v1_strategy_proto_rawDescGZIP(), []int{30}
+}
+
+func (x *GetEtfStrategyRequest) GetCode() string {
+	if x != nil {
+		return x.Code
+	}
+	return ""
+}
+
+func (x *GetEtfStrategyRequest) GetStartDate() string {
+	if x != nil {
+		return x.StartDate
+	}
+	return ""
+}
+
+func (x *GetEtfStrategyRequest) GetEndDate() string {
+	if x != nil {
+		return x.EndDate
+	}
+	return ""
+}
+
+type EtfSwitch struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Date          string                 `protobuf:"bytes,1,opt,name=date,proto3" json:"date,omitempty"` // 执行日
+	Target        *EtfSignal             `protobuf:"bytes,2,opt,name=target,proto3" json:"target,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EtfSwitch) Reset() {
+	*x = EtfSwitch{}
+	mi := &file_strategy_v1_strategy_proto_msgTypes[31]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EtfSwitch) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EtfSwitch) ProtoMessage() {}
+
+func (x *EtfSwitch) ProtoReflect() protoreflect.Message {
+	mi := &file_strategy_v1_strategy_proto_msgTypes[31]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EtfSwitch.ProtoReflect.Descriptor instead.
+func (*EtfSwitch) Descriptor() ([]byte, []int) {
+	return file_strategy_v1_strategy_proto_rawDescGZIP(), []int{31}
+}
+
+func (x *EtfSwitch) GetDate() string {
+	if x != nil {
+		return x.Date
+	}
+	return ""
+}
+
+func (x *EtfSwitch) GetTarget() *EtfSignal {
+	if x != nil {
+		return x.Target
+	}
+	return nil
+}
+
+type GridLevel struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Side          string                 `protobuf:"bytes,1,opt,name=side,proto3" json:"side,omitempty"` // buy | sell
+	Price         float64                `protobuf:"fixed64,2,opt,name=price,proto3" json:"price,omitempty"`
+	Shares        int64                  `protobuf:"varint,3,opt,name=shares,proto3" json:"shares,omitempty"` // 向下取整到 100 份
+	Amount        float64                `protobuf:"fixed64,4,opt,name=amount,proto3" json:"amount,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GridLevel) Reset() {
+	*x = GridLevel{}
+	mi := &file_strategy_v1_strategy_proto_msgTypes[32]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GridLevel) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GridLevel) ProtoMessage() {}
+
+func (x *GridLevel) ProtoReflect() protoreflect.Message {
+	mi := &file_strategy_v1_strategy_proto_msgTypes[32]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GridLevel.ProtoReflect.Descriptor instead.
+func (*GridLevel) Descriptor() ([]byte, []int) {
+	return file_strategy_v1_strategy_proto_rawDescGZIP(), []int{32}
+}
+
+func (x *GridLevel) GetSide() string {
+	if x != nil {
+		return x.Side
+	}
+	return ""
+}
+
+func (x *GridLevel) GetPrice() float64 {
+	if x != nil {
+		return x.Price
+	}
+	return 0
+}
+
+func (x *GridLevel) GetShares() int64 {
+	if x != nil {
+		return x.Shares
+	}
+	return 0
+}
+
+func (x *GridLevel) GetAmount() float64 {
+	if x != nil {
+		return x.Amount
+	}
+	return 0
+}
+
+type GridPlan struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Code          string                 `protobuf:"bytes,1,opt,name=code,proto3" json:"code,omitempty"`
+	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	AnchorDate    string                 `protobuf:"bytes,3,opt,name=anchor_date,json=anchorDate,proto3" json:"anchor_date,omitempty"` // 起算日（建底仓的日子）
+	AnchorPrice   float64                `protobuf:"fixed64,4,opt,name=anchor_price,json=anchorPrice,proto3" json:"anchor_price,omitempty"`
+	BasePrice     float64                `protobuf:"fixed64,5,opt,name=base_price,json=basePrice,proto3" json:"base_price,omitempty"`       // 当前档位基准价
+	StepPct       float64                `protobuf:"fixed64,6,opt,name=step_pct,json=stepPct,proto3" json:"step_pct,omitempty"`             // 档位间距（小数）
+	BasePct       float64                `protobuf:"fixed64,7,opt,name=base_pct,json=basePct,proto3" json:"base_pct,omitempty"`             // 底仓比例
+	UnitAmount    float64                `protobuf:"fixed64,8,opt,name=unit_amount,json=unitAmount,proto3" json:"unit_amount,omitempty"`    // 每格金额（元）
+	PositionPct   float64                `protobuf:"fixed64,9,opt,name=position_pct,json=positionPct,proto3" json:"position_pct,omitempty"` // 当前仓位占净值比例
+	Nav           float64                `protobuf:"fixed64,10,opt,name=nav,proto3" json:"nav,omitempty"`
+	NextBuyPrice  float64                `protobuf:"fixed64,11,opt,name=next_buy_price,json=nextBuyPrice,proto3" json:"next_buy_price,omitempty"`
+	NextSellPrice float64                `protobuf:"fixed64,12,opt,name=next_sell_price,json=nextSellPrice,proto3" json:"next_sell_price,omitempty"`
+	Buys          int32                  `protobuf:"varint,13,opt,name=buys,proto3" json:"buys,omitempty"`
+	Sells         int32                  `protobuf:"varint,14,opt,name=sells,proto3" json:"sells,omitempty"`
+	Levels        []*GridLevel           `protobuf:"bytes,15,rep,name=levels,proto3" json:"levels,omitempty"` // 卖出档在上、买入档在下，按价格从高到低
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GridPlan) Reset() {
+	*x = GridPlan{}
+	mi := &file_strategy_v1_strategy_proto_msgTypes[33]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GridPlan) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GridPlan) ProtoMessage() {}
+
+func (x *GridPlan) ProtoReflect() protoreflect.Message {
+	mi := &file_strategy_v1_strategy_proto_msgTypes[33]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GridPlan.ProtoReflect.Descriptor instead.
+func (*GridPlan) Descriptor() ([]byte, []int) {
+	return file_strategy_v1_strategy_proto_rawDescGZIP(), []int{33}
+}
+
+func (x *GridPlan) GetCode() string {
+	if x != nil {
+		return x.Code
+	}
+	return ""
+}
+
+func (x *GridPlan) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *GridPlan) GetAnchorDate() string {
+	if x != nil {
+		return x.AnchorDate
+	}
+	return ""
+}
+
+func (x *GridPlan) GetAnchorPrice() float64 {
+	if x != nil {
+		return x.AnchorPrice
+	}
+	return 0
+}
+
+func (x *GridPlan) GetBasePrice() float64 {
+	if x != nil {
+		return x.BasePrice
+	}
+	return 0
+}
+
+func (x *GridPlan) GetStepPct() float64 {
+	if x != nil {
+		return x.StepPct
+	}
+	return 0
+}
+
+func (x *GridPlan) GetBasePct() float64 {
+	if x != nil {
+		return x.BasePct
+	}
+	return 0
+}
+
+func (x *GridPlan) GetUnitAmount() float64 {
+	if x != nil {
+		return x.UnitAmount
+	}
+	return 0
+}
+
+func (x *GridPlan) GetPositionPct() float64 {
+	if x != nil {
+		return x.PositionPct
+	}
+	return 0
+}
+
+func (x *GridPlan) GetNav() float64 {
+	if x != nil {
+		return x.Nav
+	}
+	return 0
+}
+
+func (x *GridPlan) GetNextBuyPrice() float64 {
+	if x != nil {
+		return x.NextBuyPrice
+	}
+	return 0
+}
+
+func (x *GridPlan) GetNextSellPrice() float64 {
+	if x != nil {
+		return x.NextSellPrice
+	}
+	return 0
+}
+
+func (x *GridPlan) GetBuys() int32 {
+	if x != nil {
+		return x.Buys
+	}
+	return 0
+}
+
+func (x *GridPlan) GetSells() int32 {
+	if x != nil {
+		return x.Sells
+	}
+	return 0
+}
+
+func (x *GridPlan) GetLevels() []*GridLevel {
+	if x != nil {
+		return x.Levels
+	}
+	return nil
+}
+
+type GetEtfStrategyResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Strategy      *StrategyInfo          `protobuf:"bytes,1,opt,name=strategy,proto3" json:"strategy,omitempty"`
+	Signal        *EtfSignal             `protobuf:"bytes,2,opt,name=signal,proto3" json:"signal,omitempty"` // 当前目标
+	Backtest      *RunBacktestResponse   `protobuf:"bytes,3,opt,name=backtest,proto3" json:"backtest,omitempty"`
+	Switches      []*EtfSwitch           `protobuf:"bytes,4,rep,name=switches,proto3" json:"switches,omitempty"`                 // 目标持仓变化记录（最近 60 次）
+	GridPlan      *GridPlan              `protobuf:"bytes,5,opt,name=grid_plan,json=gridPlan,proto3" json:"grid_plan,omitempty"` // 仅网格策略
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetEtfStrategyResponse) Reset() {
+	*x = GetEtfStrategyResponse{}
+	mi := &file_strategy_v1_strategy_proto_msgTypes[34]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetEtfStrategyResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetEtfStrategyResponse) ProtoMessage() {}
+
+func (x *GetEtfStrategyResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_strategy_v1_strategy_proto_msgTypes[34]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetEtfStrategyResponse.ProtoReflect.Descriptor instead.
+func (*GetEtfStrategyResponse) Descriptor() ([]byte, []int) {
+	return file_strategy_v1_strategy_proto_rawDescGZIP(), []int{34}
+}
+
+func (x *GetEtfStrategyResponse) GetStrategy() *StrategyInfo {
+	if x != nil {
+		return x.Strategy
+	}
+	return nil
+}
+
+func (x *GetEtfStrategyResponse) GetSignal() *EtfSignal {
+	if x != nil {
+		return x.Signal
+	}
+	return nil
+}
+
+func (x *GetEtfStrategyResponse) GetBacktest() *RunBacktestResponse {
+	if x != nil {
+		return x.Backtest
+	}
+	return nil
+}
+
+func (x *GetEtfStrategyResponse) GetSwitches() []*EtfSwitch {
+	if x != nil {
+		return x.Switches
+	}
+	return nil
+}
+
+func (x *GetEtfStrategyResponse) GetGridPlan() *GridPlan {
+	if x != nil {
+		return x.GridPlan
+	}
+	return nil
+}
+
+type GetGridPlanRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Code          string                 `protobuf:"bytes,1,opt,name=code,proto3" json:"code,omitempty"`
+	Budget        float64                `protobuf:"fixed64,2,opt,name=budget,proto3" json:"budget,omitempty"`                          // 总预算（元），0 = 默认 10 万
+	AnchorDays    int32                  `protobuf:"varint,3,opt,name=anchor_days,json=anchorDays,proto3" json:"anchor_days,omitempty"` // 回放的交易日数，0 = 默认 120
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetGridPlanRequest) Reset() {
+	*x = GetGridPlanRequest{}
+	mi := &file_strategy_v1_strategy_proto_msgTypes[35]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetGridPlanRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetGridPlanRequest) ProtoMessage() {}
+
+func (x *GetGridPlanRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_strategy_v1_strategy_proto_msgTypes[35]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetGridPlanRequest.ProtoReflect.Descriptor instead.
+func (*GetGridPlanRequest) Descriptor() ([]byte, []int) {
+	return file_strategy_v1_strategy_proto_rawDescGZIP(), []int{35}
+}
+
+func (x *GetGridPlanRequest) GetCode() string {
+	if x != nil {
+		return x.Code
+	}
+	return ""
+}
+
+func (x *GetGridPlanRequest) GetBudget() float64 {
+	if x != nil {
+		return x.Budget
+	}
+	return 0
+}
+
+func (x *GetGridPlanRequest) GetAnchorDays() int32 {
+	if x != nil {
+		return x.AnchorDays
+	}
+	return 0
+}
+
+type GetGridPlanResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Plan          *GridPlan              `protobuf:"bytes,1,opt,name=plan,proto3" json:"plan,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetGridPlanResponse) Reset() {
+	*x = GetGridPlanResponse{}
+	mi := &file_strategy_v1_strategy_proto_msgTypes[36]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetGridPlanResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetGridPlanResponse) ProtoMessage() {}
+
+func (x *GetGridPlanResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_strategy_v1_strategy_proto_msgTypes[36]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetGridPlanResponse.ProtoReflect.Descriptor instead.
+func (*GetGridPlanResponse) Descriptor() ([]byte, []int) {
+	return file_strategy_v1_strategy_proto_rawDescGZIP(), []int{36}
+}
+
+func (x *GetGridPlanResponse) GetPlan() *GridPlan {
+	if x != nil {
+		return x.Plan
+	}
+	return nil
+}
+
+type LimitUpItem struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Code          string                 `protobuf:"bytes,1,opt,name=code,proto3" json:"code,omitempty"`
+	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Industry      string                 `protobuf:"bytes,3,opt,name=industry,proto3" json:"industry,omitempty"`
+	Close         float64                `protobuf:"fixed64,4,opt,name=close,proto3" json:"close,omitempty"`
+	PrevClose     float64                `protobuf:"fixed64,5,opt,name=prev_close,json=prevClose,proto3" json:"prev_close,omitempty"`
+	PctChg        float64                `protobuf:"fixed64,6,opt,name=pct_chg,json=pctChg,proto3" json:"pct_chg,omitempty"`       // 当日涨幅 %
+	LimitPct      float64                `protobuf:"fixed64,7,opt,name=limit_pct,json=limitPct,proto3" json:"limit_pct,omitempty"` // 涨跌幅限制 %
+	Streak        int32                  `protobuf:"varint,8,opt,name=streak,proto3" json:"streak,omitempty"`                      // 连板数（含当日）
+	Kind          string                 `protobuf:"bytes,9,opt,name=kind,proto3" json:"kind,omitempty"`                           // yizi 一字板 | t T字板 | normal 普通板
+	Amount        float64                `protobuf:"fixed64,10,opt,name=amount,proto3" json:"amount,omitempty"`                    // 成交额（元）
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LimitUpItem) Reset() {
+	*x = LimitUpItem{}
+	mi := &file_strategy_v1_strategy_proto_msgTypes[37]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LimitUpItem) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LimitUpItem) ProtoMessage() {}
+
+func (x *LimitUpItem) ProtoReflect() protoreflect.Message {
+	mi := &file_strategy_v1_strategy_proto_msgTypes[37]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LimitUpItem.ProtoReflect.Descriptor instead.
+func (*LimitUpItem) Descriptor() ([]byte, []int) {
+	return file_strategy_v1_strategy_proto_rawDescGZIP(), []int{37}
+}
+
+func (x *LimitUpItem) GetCode() string {
+	if x != nil {
+		return x.Code
+	}
+	return ""
+}
+
+func (x *LimitUpItem) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *LimitUpItem) GetIndustry() string {
+	if x != nil {
+		return x.Industry
+	}
+	return ""
+}
+
+func (x *LimitUpItem) GetClose() float64 {
+	if x != nil {
+		return x.Close
+	}
+	return 0
+}
+
+func (x *LimitUpItem) GetPrevClose() float64 {
+	if x != nil {
+		return x.PrevClose
+	}
+	return 0
+}
+
+func (x *LimitUpItem) GetPctChg() float64 {
+	if x != nil {
+		return x.PctChg
+	}
+	return 0
+}
+
+func (x *LimitUpItem) GetLimitPct() float64 {
+	if x != nil {
+		return x.LimitPct
+	}
+	return 0
+}
+
+func (x *LimitUpItem) GetStreak() int32 {
+	if x != nil {
+		return x.Streak
+	}
+	return 0
+}
+
+func (x *LimitUpItem) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *LimitUpItem) GetAmount() float64 {
+	if x != nil {
+		return x.Amount
+	}
+	return 0
+}
+
+type LimitUpVariant struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Code          string                 `protobuf:"bytes,1,opt,name=code,proto3" json:"code,omitempty"`
+	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Rule          string                 `protobuf:"bytes,3,opt,name=rule,proto3" json:"rule,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LimitUpVariant) Reset() {
+	*x = LimitUpVariant{}
+	mi := &file_strategy_v1_strategy_proto_msgTypes[38]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LimitUpVariant) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LimitUpVariant) ProtoMessage() {}
+
+func (x *LimitUpVariant) ProtoReflect() protoreflect.Message {
+	mi := &file_strategy_v1_strategy_proto_msgTypes[38]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LimitUpVariant.ProtoReflect.Descriptor instead.
+func (*LimitUpVariant) Descriptor() ([]byte, []int) {
+	return file_strategy_v1_strategy_proto_rawDescGZIP(), []int{38}
+}
+
+func (x *LimitUpVariant) GetCode() string {
+	if x != nil {
+		return x.Code
+	}
+	return ""
+}
+
+func (x *LimitUpVariant) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *LimitUpVariant) GetRule() string {
+	if x != nil {
+		return x.Rule
+	}
+	return ""
+}
+
+type GetLimitUpsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Date          string                 `protobuf:"bytes,1,opt,name=date,proto3" json:"date,omitempty"` // 空 = 库里最新的交易日
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetLimitUpsRequest) Reset() {
+	*x = GetLimitUpsRequest{}
+	mi := &file_strategy_v1_strategy_proto_msgTypes[39]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetLimitUpsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetLimitUpsRequest) ProtoMessage() {}
+
+func (x *GetLimitUpsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_strategy_v1_strategy_proto_msgTypes[39]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetLimitUpsRequest.ProtoReflect.Descriptor instead.
+func (*GetLimitUpsRequest) Descriptor() ([]byte, []int) {
+	return file_strategy_v1_strategy_proto_rawDescGZIP(), []int{39}
+}
+
+func (x *GetLimitUpsRequest) GetDate() string {
+	if x != nil {
+		return x.Date
+	}
+	return ""
+}
+
+type GetLimitUpsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Date          string                 `protobuf:"bytes,1,opt,name=date,proto3" json:"date,omitempty"`
+	Items         []*LimitUpItem         `protobuf:"bytes,2,rep,name=items,proto3" json:"items,omitempty"` // 按连板数、成交额倒序
+	Variants      []*LimitUpVariant      `protobuf:"bytes,3,rep,name=variants,proto3" json:"variants,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetLimitUpsResponse) Reset() {
+	*x = GetLimitUpsResponse{}
+	mi := &file_strategy_v1_strategy_proto_msgTypes[40]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetLimitUpsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetLimitUpsResponse) ProtoMessage() {}
+
+func (x *GetLimitUpsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_strategy_v1_strategy_proto_msgTypes[40]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetLimitUpsResponse.ProtoReflect.Descriptor instead.
+func (*GetLimitUpsResponse) Descriptor() ([]byte, []int) {
+	return file_strategy_v1_strategy_proto_rawDescGZIP(), []int{40}
+}
+
+func (x *GetLimitUpsResponse) GetDate() string {
+	if x != nil {
+		return x.Date
+	}
+	return ""
+}
+
+func (x *GetLimitUpsResponse) GetItems() []*LimitUpItem {
+	if x != nil {
+		return x.Items
+	}
+	return nil
+}
+
+func (x *GetLimitUpsResponse) GetVariants() []*LimitUpVariant {
+	if x != nil {
+		return x.Variants
+	}
+	return nil
+}
+
+type RunLimitUpBacktestRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Variant       string                 `protobuf:"bytes,1,opt,name=variant,proto3" json:"variant,omitempty"`                      // all | first | first_main | relay | first_lowgap | first_highgap
+	StartDate     string                 `protobuf:"bytes,2,opt,name=start_date,json=startDate,proto3" json:"start_date,omitempty"` // 空 = 近一年
+	EndDate       string                 `protobuf:"bytes,3,opt,name=end_date,json=endDate,proto3" json:"end_date,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RunLimitUpBacktestRequest) Reset() {
+	*x = RunLimitUpBacktestRequest{}
+	mi := &file_strategy_v1_strategy_proto_msgTypes[41]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RunLimitUpBacktestRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RunLimitUpBacktestRequest) ProtoMessage() {}
+
+func (x *RunLimitUpBacktestRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_strategy_v1_strategy_proto_msgTypes[41]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RunLimitUpBacktestRequest.ProtoReflect.Descriptor instead.
+func (*RunLimitUpBacktestRequest) Descriptor() ([]byte, []int) {
+	return file_strategy_v1_strategy_proto_rawDescGZIP(), []int{41}
+}
+
+func (x *RunLimitUpBacktestRequest) GetVariant() string {
+	if x != nil {
+		return x.Variant
+	}
+	return ""
+}
+
+func (x *RunLimitUpBacktestRequest) GetStartDate() string {
+	if x != nil {
+		return x.StartDate
+	}
+	return ""
+}
+
+func (x *RunLimitUpBacktestRequest) GetEndDate() string {
+	if x != nil {
+		return x.EndDate
+	}
+	return ""
+}
+
+type RunLimitUpBacktestResponse struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	Ok              bool                   `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
+	Message         string                 `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
+	Variant         string                 `protobuf:"bytes,3,opt,name=variant,proto3" json:"variant,omitempty"`
+	EquityCurve     []*EquityPoint         `protobuf:"bytes,4,rep,name=equity_curve,json=equityCurve,proto3" json:"equity_curve,omitempty"` // 按买入日
+	Trades          int32                  `protobuf:"varint,5,opt,name=trades,proto3" json:"trades,omitempty"`
+	Days            int32                  `protobuf:"varint,6,opt,name=days,proto3" json:"days,omitempty"`                       // 有成交的买入日数
+	AvgRet          float64                `protobuf:"fixed64,7,opt,name=avg_ret,json=avgRet,proto3" json:"avg_ret,omitempty"`    // 单笔毛收益均值 %
+	WinRate         float64                `protobuf:"fixed64,8,opt,name=win_rate,json=winRate,proto3" json:"win_rate,omitempty"` // 单笔胜率 0~1
+	TotalReturn     float64                `protobuf:"fixed64,9,opt,name=total_return,json=totalReturn,proto3" json:"total_return,omitempty"`
+	AnnualReturn    float64                `protobuf:"fixed64,10,opt,name=annual_return,json=annualReturn,proto3" json:"annual_return,omitempty"`
+	MaxDrawdown     float64                `protobuf:"fixed64,11,opt,name=max_drawdown,json=maxDrawdown,proto3" json:"max_drawdown,omitempty"`
+	BenchmarkReturn float64                `protobuf:"fixed64,12,opt,name=benchmark_return,json=benchmarkReturn,proto3" json:"benchmark_return,omitempty"`
+	Sharpe          float64                `protobuf:"fixed64,13,opt,name=sharpe,proto3" json:"sharpe,omitempty"`
+	SkippedBuy      int32                  `protobuf:"varint,14,opt,name=skipped_buy,json=skippedBuy,proto3" json:"skipped_buy,omitempty"`    // 次日一字涨停开盘买不进
+	SkippedSell     int32                  `protobuf:"varint,15,opt,name=skipped_sell,json=skippedSell,proto3" json:"skipped_sell,omitempty"` // 跌停开盘卖不出、改按收盘价卖
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *RunLimitUpBacktestResponse) Reset() {
+	*x = RunLimitUpBacktestResponse{}
+	mi := &file_strategy_v1_strategy_proto_msgTypes[42]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RunLimitUpBacktestResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RunLimitUpBacktestResponse) ProtoMessage() {}
+
+func (x *RunLimitUpBacktestResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_strategy_v1_strategy_proto_msgTypes[42]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RunLimitUpBacktestResponse.ProtoReflect.Descriptor instead.
+func (*RunLimitUpBacktestResponse) Descriptor() ([]byte, []int) {
+	return file_strategy_v1_strategy_proto_rawDescGZIP(), []int{42}
+}
+
+func (x *RunLimitUpBacktestResponse) GetOk() bool {
+	if x != nil {
+		return x.Ok
+	}
+	return false
+}
+
+func (x *RunLimitUpBacktestResponse) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+func (x *RunLimitUpBacktestResponse) GetVariant() string {
+	if x != nil {
+		return x.Variant
+	}
+	return ""
+}
+
+func (x *RunLimitUpBacktestResponse) GetEquityCurve() []*EquityPoint {
+	if x != nil {
+		return x.EquityCurve
+	}
+	return nil
+}
+
+func (x *RunLimitUpBacktestResponse) GetTrades() int32 {
+	if x != nil {
+		return x.Trades
+	}
+	return 0
+}
+
+func (x *RunLimitUpBacktestResponse) GetDays() int32 {
+	if x != nil {
+		return x.Days
+	}
+	return 0
+}
+
+func (x *RunLimitUpBacktestResponse) GetAvgRet() float64 {
+	if x != nil {
+		return x.AvgRet
+	}
+	return 0
+}
+
+func (x *RunLimitUpBacktestResponse) GetWinRate() float64 {
+	if x != nil {
+		return x.WinRate
+	}
+	return 0
+}
+
+func (x *RunLimitUpBacktestResponse) GetTotalReturn() float64 {
+	if x != nil {
+		return x.TotalReturn
+	}
+	return 0
+}
+
+func (x *RunLimitUpBacktestResponse) GetAnnualReturn() float64 {
+	if x != nil {
+		return x.AnnualReturn
+	}
+	return 0
+}
+
+func (x *RunLimitUpBacktestResponse) GetMaxDrawdown() float64 {
+	if x != nil {
+		return x.MaxDrawdown
+	}
+	return 0
+}
+
+func (x *RunLimitUpBacktestResponse) GetBenchmarkReturn() float64 {
+	if x != nil {
+		return x.BenchmarkReturn
+	}
+	return 0
+}
+
+func (x *RunLimitUpBacktestResponse) GetSharpe() float64 {
+	if x != nil {
+		return x.Sharpe
+	}
+	return 0
+}
+
+func (x *RunLimitUpBacktestResponse) GetSkippedBuy() int32 {
+	if x != nil {
+		return x.SkippedBuy
+	}
+	return 0
+}
+
+func (x *RunLimitUpBacktestResponse) GetSkippedSell() int32 {
+	if x != nil {
+		return x.SkippedSell
+	}
+	return 0
+}
+
 var File_strategy_v1_strategy_proto protoreflect.FileDescriptor
 
 const file_strategy_v1_strategy_proto_rawDesc = "" +
@@ -1471,11 +3248,12 @@ const file_strategy_v1_strategy_proto_rawDesc = "" +
 	"\x13HealthCheckResponse\x12\x16\n" +
 	"\x06status\x18\x01 \x01(\tR\x06status\"9\n" +
 	"\x12RunStrategyRequest\x12#\n" +
-	"\rstrategy_code\x18\x01 \x01(\tR\fstrategyCode\"b\n" +
+	"\rstrategy_code\x18\x01 \x01(\tR\fstrategyCode\"|\n" +
 	"\x13RunStrategyResponse\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\x03R\x05runId\x12\x12\n" +
 	"\x04week\x18\x02 \x01(\tR\x04week\x12 \n" +
-	"\vrecommended\x18\x03 \x01(\x05R\vrecommended\"T\n" +
+	"\vrecommended\x18\x03 \x01(\x05R\vrecommended\x12\x18\n" +
+	"\amessage\x18\x04 \x01(\tR\amessage\"T\n" +
 	"\x19GetRecommendationsRequest\x12\x12\n" +
 	"\x04week\x18\x01 \x01(\tR\x04week\x12#\n" +
 	"\rstrategy_code\x18\x02 \x01(\tR\fstrategyCode\"7\n" +
@@ -1508,8 +3286,9 @@ const file_strategy_v1_strategy_proto_rawDesc = "" +
 	"avgRetWeek\x12\"\n" +
 	"\rwin_rate_week\x18\x05 \x01(\x01R\vwinRateWeek\x12\"\n" +
 	"\ravg_ret_month\x18\x06 \x01(\x01R\vavgRetMonth\x12$\n" +
-	"\x0ewin_rate_month\x18\a \x01(\x01R\fwinRateMonth\"\x1e\n" +
-	"\x1cGetPerformanceSummaryRequest\"\xb7\x01\n" +
+	"\x0ewin_rate_month\x18\a \x01(\x01R\fwinRateMonth\"C\n" +
+	"\x1cGetPerformanceSummaryRequest\x12#\n" +
+	"\rstrategy_code\x18\x01 \x01(\tR\fstrategyCode\"\xb7\x01\n" +
 	"\x1dGetPerformanceSummaryResponse\x122\n" +
 	"\x05weeks\x18\x01 \x03(\v2\x1c.strategy.v1.WeekPerformanceR\x05weeks\x12/\n" +
 	"\x14overall_avg_ret_week\x18\x02 \x01(\x01R\x11overallAvgRetWeek\x121\n" +
@@ -1527,7 +3306,7 @@ const file_strategy_v1_strategy_proto_rawDesc = "" +
 	"\vEquityPoint\x12\x12\n" +
 	"\x04date\x18\x01 \x01(\tR\x04date\x12\x1a\n" +
 	"\bstrategy\x18\x02 \x01(\x01R\bstrategy\x12\x1c\n" +
-	"\tbenchmark\x18\x03 \x01(\x01R\tbenchmark\"\xc5\x02\n" +
+	"\tbenchmark\x18\x03 \x01(\x01R\tbenchmark\"\x88\x04\n" +
 	"\x13RunBacktestResponse\x12\x0e\n" +
 	"\x02ok\x18\x01 \x01(\bR\x02ok\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage\x12;\n" +
@@ -1537,7 +3316,13 @@ const file_strategy_v1_strategy_proto_rawDesc = "" +
 	"\fmax_drawdown\x18\x06 \x01(\x01R\vmaxDrawdown\x12\x19\n" +
 	"\bwin_rate\x18\a \x01(\x01R\awinRate\x12)\n" +
 	"\x10benchmark_return\x18\b \x01(\x01R\x0fbenchmarkReturn\x12\x16\n" +
-	"\x06sharpe\x18\t \x01(\x01R\x06sharpe\"\xab\x01\n" +
+	"\x06sharpe\x18\t \x01(\x01R\x06sharpe\x12#\n" +
+	"\rphase_returns\x18\n" +
+	" \x03(\x01R\fphaseReturns\x12%\n" +
+	"\x0erandom_returns\x18\v \x03(\x01R\rrandomReturns\x12+\n" +
+	"\x11random_candidates\x18\f \x01(\x05R\x10randomCandidates\x12!\n" +
+	"\fblocked_buys\x18\r \x01(\x05R\vblockedBuys\x12%\n" +
+	"\x0edeferred_sells\x18\x0e \x01(\x05R\rdeferredSells\"\xab\x01\n" +
 	"\x18OptimizePortfolioRequest\x12\x14\n" +
 	"\x05codes\x18\x01 \x03(\tR\x05codes\x12\x16\n" +
 	"\x06budget\x18\x02 \x01(\x01R\x06budget\x12%\n" +
@@ -1582,7 +3367,171 @@ const file_strategy_v1_strategy_proto_rawDesc = "" +
 	"\x16GetStrategyRunsRequest\x12\x14\n" +
 	"\x05limit\x18\x01 \x01(\x05R\x05limit\"G\n" +
 	"\x17GetStrategyRunsResponse\x12,\n" +
-	"\x04runs\x18\x01 \x03(\v2\x18.strategy.v1.StrategyRunR\x04runs2\x8d\x06\n" +
+	"\x04runs\x18\x01 \x03(\v2\x18.strategy.v1.StrategyRunR\x04runs\"G\n" +
+	"\tMetricDef\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05label\x18\x02 \x01(\tR\x05label\x12\x12\n" +
+	"\x04unit\x18\x03 \x01(\tR\x04unit\"L\n" +
+	"\n" +
+	"EtfHolding\x12\x12\n" +
+	"\x04code\x18\x01 \x01(\tR\x04code\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x16\n" +
+	"\x06weight\x18\x03 \x01(\x01R\x06weight\"\xf3\x01\n" +
+	"\tEtfSignal\x12\x12\n" +
+	"\x04date\x18\x01 \x01(\tR\x04date\x12\x12\n" +
+	"\x04kind\x18\x02 \x01(\tR\x04kind\x12/\n" +
+	"\x06assets\x18\x03 \x03(\v2\x17.strategy.v1.EtfHoldingR\x06assets\x12\x12\n" +
+	"\x04note\x18\x04 \x01(\tR\x04note\x12=\n" +
+	"\ametrics\x18\x05 \x03(\v2#.strategy.v1.EtfSignal.MetricsEntryR\ametrics\x1a:\n" +
+	"\fMetricsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\x01R\x05value:\x028\x01\"\xe3\x02\n" +
+	"\x0fBacktestSummary\x12\x0e\n" +
+	"\x02ok\x18\x01 \x01(\bR\x02ok\x12\x18\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage\x12\x1d\n" +
+	"\n" +
+	"start_date\x18\x03 \x01(\tR\tstartDate\x12\x19\n" +
+	"\bend_date\x18\x04 \x01(\tR\aendDate\x12!\n" +
+	"\ftotal_return\x18\x05 \x01(\x01R\vtotalReturn\x12#\n" +
+	"\rannual_return\x18\x06 \x01(\x01R\fannualReturn\x12!\n" +
+	"\fmax_drawdown\x18\a \x01(\x01R\vmaxDrawdown\x12\x19\n" +
+	"\bwin_rate\x18\b \x01(\x01R\awinRate\x12)\n" +
+	"\x10benchmark_return\x18\t \x01(\x01R\x0fbenchmarkReturn\x12\x16\n" +
+	"\x06sharpe\x18\n" +
+	" \x01(\x01R\x06sharpe\x12#\n" +
+	"\rphase_returns\x18\v \x03(\x01R\fphaseReturns\"\x86\x05\n" +
+	"\fStrategyInfo\x12\x12\n" +
+	"\x04code\x18\x01 \x01(\tR\x04code\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
+	"\x04kind\x18\x03 \x01(\tR\x04kind\x12\x1a\n" +
+	"\bcategory\x18\x04 \x01(\tR\bcategory\x12%\n" +
+	"\x0ecategory_label\x18\x05 \x01(\tR\rcategoryLabel\x12 \n" +
+	"\vdescription\x18\x06 \x01(\tR\vdescription\x12\x16\n" +
+	"\x06source\x18\a \x01(\tR\x06source\x12\x12\n" +
+	"\x04rule\x18\b \x01(\tR\x04rule\x12\x12\n" +
+	"\x04risk\x18\t \x01(\tR\x04risk\x12\x1c\n" +
+	"\trebalance\x18\n" +
+	" \x01(\tR\trebalance\x12\x18\n" +
+	"\aenabled\x18\v \x01(\bR\aenabled\x12\x1c\n" +
+	"\tscheduled\x18\f \x01(\bR\tscheduled\x12!\n" +
+	"\fneeds_basics\x18\r \x01(\bR\vneedsBasics\x12!\n" +
+	"\fbasics_ready\x18\x0e \x01(\bR\vbasicsReady\x12\x1b\n" +
+	"\tlast_week\x18\x0f \x01(\tR\blastWeek\x12\x1d\n" +
+	"\n" +
+	"last_count\x18\x10 \x01(\x05R\tlastCount\x120\n" +
+	"\ametrics\x18\x11 \x03(\v2\x16.strategy.v1.MetricDefR\ametrics\x12\x18\n" +
+	"\aprimary\x18\x12 \x01(\tR\aprimary\x12.\n" +
+	"\x06signal\x18\x13 \x01(\v2\x16.strategy.v1.EtfSignalR\x06signal\x12A\n" +
+	"\rbacktest_year\x18\x14 \x01(\v2\x1c.strategy.v1.BacktestSummaryR\fbacktestYear\"\x17\n" +
+	"\x15ListStrategiesRequest\"\x86\x01\n" +
+	"\x16ListStrategiesResponse\x129\n" +
+	"\n" +
+	"strategies\x18\x01 \x03(\v2\x19.strategy.v1.StrategyInfoR\n" +
+	"strategies\x121\n" +
+	"\x06basics\x18\x02 \x01(\v2\x19.strategy.v1.BasicsStatusR\x06basics\"\xdd\x01\n" +
+	"\fBasicsStatus\x12\x16\n" +
+	"\x06latest\x18\x01 \x01(\tR\x06latest\x12\x1c\n" +
+	"\tsnapshots\x18\x02 \x01(\x05R\tsnapshots\x12\x1e\n" +
+	"\n" +
+	"candidates\x18\x03 \x01(\x05R\n" +
+	"candidates\x12\x12\n" +
+	"\x04have\x18\x04 \x01(\x05R\x04have\x12!\n" +
+	"\frecent_calls\x18\x05 \x01(\x05R\vrecentCalls\x12\x1e\n" +
+	"\vmax_per_day\x18\x06 \x01(\x05R\tmaxPerDay\x12 \n" +
+	"\fnext_call_at\x18\a \x01(\tR\n" +
+	"nextCallAt\"e\n" +
+	"\x15GetEtfStrategyRequest\x12\x12\n" +
+	"\x04code\x18\x01 \x01(\tR\x04code\x12\x1d\n" +
+	"\n" +
+	"start_date\x18\x02 \x01(\tR\tstartDate\x12\x19\n" +
+	"\bend_date\x18\x03 \x01(\tR\aendDate\"O\n" +
+	"\tEtfSwitch\x12\x12\n" +
+	"\x04date\x18\x01 \x01(\tR\x04date\x12.\n" +
+	"\x06target\x18\x02 \x01(\v2\x16.strategy.v1.EtfSignalR\x06target\"e\n" +
+	"\tGridLevel\x12\x12\n" +
+	"\x04side\x18\x01 \x01(\tR\x04side\x12\x14\n" +
+	"\x05price\x18\x02 \x01(\x01R\x05price\x12\x16\n" +
+	"\x06shares\x18\x03 \x01(\x03R\x06shares\x12\x16\n" +
+	"\x06amount\x18\x04 \x01(\x01R\x06amount\"\xc9\x03\n" +
+	"\bGridPlan\x12\x12\n" +
+	"\x04code\x18\x01 \x01(\tR\x04code\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1f\n" +
+	"\vanchor_date\x18\x03 \x01(\tR\n" +
+	"anchorDate\x12!\n" +
+	"\fanchor_price\x18\x04 \x01(\x01R\vanchorPrice\x12\x1d\n" +
+	"\n" +
+	"base_price\x18\x05 \x01(\x01R\tbasePrice\x12\x19\n" +
+	"\bstep_pct\x18\x06 \x01(\x01R\astepPct\x12\x19\n" +
+	"\bbase_pct\x18\a \x01(\x01R\abasePct\x12\x1f\n" +
+	"\vunit_amount\x18\b \x01(\x01R\n" +
+	"unitAmount\x12!\n" +
+	"\fposition_pct\x18\t \x01(\x01R\vpositionPct\x12\x10\n" +
+	"\x03nav\x18\n" +
+	" \x01(\x01R\x03nav\x12$\n" +
+	"\x0enext_buy_price\x18\v \x01(\x01R\fnextBuyPrice\x12&\n" +
+	"\x0fnext_sell_price\x18\f \x01(\x01R\rnextSellPrice\x12\x12\n" +
+	"\x04buys\x18\r \x01(\x05R\x04buys\x12\x14\n" +
+	"\x05sells\x18\x0e \x01(\x05R\x05sells\x12.\n" +
+	"\x06levels\x18\x0f \x03(\v2\x16.strategy.v1.GridLevelR\x06levels\"\xa5\x02\n" +
+	"\x16GetEtfStrategyResponse\x125\n" +
+	"\bstrategy\x18\x01 \x01(\v2\x19.strategy.v1.StrategyInfoR\bstrategy\x12.\n" +
+	"\x06signal\x18\x02 \x01(\v2\x16.strategy.v1.EtfSignalR\x06signal\x12<\n" +
+	"\bbacktest\x18\x03 \x01(\v2 .strategy.v1.RunBacktestResponseR\bbacktest\x122\n" +
+	"\bswitches\x18\x04 \x03(\v2\x16.strategy.v1.EtfSwitchR\bswitches\x122\n" +
+	"\tgrid_plan\x18\x05 \x01(\v2\x15.strategy.v1.GridPlanR\bgridPlan\"a\n" +
+	"\x12GetGridPlanRequest\x12\x12\n" +
+	"\x04code\x18\x01 \x01(\tR\x04code\x12\x16\n" +
+	"\x06budget\x18\x02 \x01(\x01R\x06budget\x12\x1f\n" +
+	"\vanchor_days\x18\x03 \x01(\x05R\n" +
+	"anchorDays\"@\n" +
+	"\x13GetGridPlanResponse\x12)\n" +
+	"\x04plan\x18\x01 \x01(\v2\x15.strategy.v1.GridPlanR\x04plan\"\x80\x02\n" +
+	"\vLimitUpItem\x12\x12\n" +
+	"\x04code\x18\x01 \x01(\tR\x04code\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1a\n" +
+	"\bindustry\x18\x03 \x01(\tR\bindustry\x12\x14\n" +
+	"\x05close\x18\x04 \x01(\x01R\x05close\x12\x1d\n" +
+	"\n" +
+	"prev_close\x18\x05 \x01(\x01R\tprevClose\x12\x17\n" +
+	"\apct_chg\x18\x06 \x01(\x01R\x06pctChg\x12\x1b\n" +
+	"\tlimit_pct\x18\a \x01(\x01R\blimitPct\x12\x16\n" +
+	"\x06streak\x18\b \x01(\x05R\x06streak\x12\x12\n" +
+	"\x04kind\x18\t \x01(\tR\x04kind\x12\x16\n" +
+	"\x06amount\x18\n" +
+	" \x01(\x01R\x06amount\"L\n" +
+	"\x0eLimitUpVariant\x12\x12\n" +
+	"\x04code\x18\x01 \x01(\tR\x04code\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
+	"\x04rule\x18\x03 \x01(\tR\x04rule\"(\n" +
+	"\x12GetLimitUpsRequest\x12\x12\n" +
+	"\x04date\x18\x01 \x01(\tR\x04date\"\x92\x01\n" +
+	"\x13GetLimitUpsResponse\x12\x12\n" +
+	"\x04date\x18\x01 \x01(\tR\x04date\x12.\n" +
+	"\x05items\x18\x02 \x03(\v2\x18.strategy.v1.LimitUpItemR\x05items\x127\n" +
+	"\bvariants\x18\x03 \x03(\v2\x1b.strategy.v1.LimitUpVariantR\bvariants\"o\n" +
+	"\x19RunLimitUpBacktestRequest\x12\x18\n" +
+	"\avariant\x18\x01 \x01(\tR\avariant\x12\x1d\n" +
+	"\n" +
+	"start_date\x18\x02 \x01(\tR\tstartDate\x12\x19\n" +
+	"\bend_date\x18\x03 \x01(\tR\aendDate\"\xef\x03\n" +
+	"\x1aRunLimitUpBacktestResponse\x12\x0e\n" +
+	"\x02ok\x18\x01 \x01(\bR\x02ok\x12\x18\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage\x12\x18\n" +
+	"\avariant\x18\x03 \x01(\tR\avariant\x12;\n" +
+	"\fequity_curve\x18\x04 \x03(\v2\x18.strategy.v1.EquityPointR\vequityCurve\x12\x16\n" +
+	"\x06trades\x18\x05 \x01(\x05R\x06trades\x12\x12\n" +
+	"\x04days\x18\x06 \x01(\x05R\x04days\x12\x17\n" +
+	"\aavg_ret\x18\a \x01(\x01R\x06avgRet\x12\x19\n" +
+	"\bwin_rate\x18\b \x01(\x01R\awinRate\x12!\n" +
+	"\ftotal_return\x18\t \x01(\x01R\vtotalReturn\x12#\n" +
+	"\rannual_return\x18\n" +
+	" \x01(\x01R\fannualReturn\x12!\n" +
+	"\fmax_drawdown\x18\v \x01(\x01R\vmaxDrawdown\x12)\n" +
+	"\x10benchmark_return\x18\f \x01(\x01R\x0fbenchmarkReturn\x12\x16\n" +
+	"\x06sharpe\x18\r \x01(\x01R\x06sharpe\x12\x1f\n" +
+	"\vskipped_buy\x18\x0e \x01(\x05R\n" +
+	"skippedBuy\x12!\n" +
+	"\fskipped_sell\x18\x0f \x01(\x05R\vskippedSell2\xce\t\n" +
 	"\x0fStrategyService\x12P\n" +
 	"\vHealthCheck\x12\x1f.strategy.v1.HealthCheckRequest\x1a .strategy.v1.HealthCheckResponse\x12P\n" +
 	"\vRunStrategy\x12\x1f.strategy.v1.RunStrategyRequest\x1a .strategy.v1.RunStrategyResponse\x12e\n" +
@@ -1591,7 +3540,12 @@ const file_strategy_v1_strategy_proto_rawDesc = "" +
 	"\x14TrackRecommendations\x12(.strategy.v1.TrackRecommendationsRequest\x1a).strategy.v1.TrackRecommendationsResponse\x12P\n" +
 	"\vRunBacktest\x12\x1f.strategy.v1.RunBacktestRequest\x1a .strategy.v1.RunBacktestResponse\x12b\n" +
 	"\x11OptimizePortfolio\x12%.strategy.v1.OptimizePortfolioRequest\x1a&.strategy.v1.OptimizePortfolioResponse\x12\\\n" +
-	"\x0fGetStrategyRuns\x12#.strategy.v1.GetStrategyRunsRequest\x1a$.strategy.v1.GetStrategyRunsResponseB2Z0stocker/backend/pkg/proto/strategy/v1;strategyv1b\x06proto3"
+	"\x0fGetStrategyRuns\x12#.strategy.v1.GetStrategyRunsRequest\x1a$.strategy.v1.GetStrategyRunsResponse\x12Y\n" +
+	"\x0eListStrategies\x12\".strategy.v1.ListStrategiesRequest\x1a#.strategy.v1.ListStrategiesResponse\x12Y\n" +
+	"\x0eGetEtfStrategy\x12\".strategy.v1.GetEtfStrategyRequest\x1a#.strategy.v1.GetEtfStrategyResponse\x12P\n" +
+	"\vGetGridPlan\x12\x1f.strategy.v1.GetGridPlanRequest\x1a .strategy.v1.GetGridPlanResponse\x12P\n" +
+	"\vGetLimitUps\x12\x1f.strategy.v1.GetLimitUpsRequest\x1a .strategy.v1.GetLimitUpsResponse\x12e\n" +
+	"\x12RunLimitUpBacktest\x12&.strategy.v1.RunLimitUpBacktestRequest\x1a'.strategy.v1.RunLimitUpBacktestResponseB2Z0stocker/backend/pkg/proto/strategy/v1;strategyv1b\x06proto3"
 
 var (
 	file_strategy_v1_strategy_proto_rawDescOnce sync.Once
@@ -1605,7 +3559,7 @@ func file_strategy_v1_strategy_proto_rawDescGZIP() []byte {
 	return file_strategy_v1_strategy_proto_rawDescData
 }
 
-var file_strategy_v1_strategy_proto_msgTypes = make([]protoimpl.MessageInfo, 22)
+var file_strategy_v1_strategy_proto_msgTypes = make([]protoimpl.MessageInfo, 44)
 var file_strategy_v1_strategy_proto_goTypes = []any{
 	(*HealthCheckRequest)(nil),            // 0: strategy.v1.HealthCheckRequest
 	(*HealthCheckResponse)(nil),           // 1: strategy.v1.HealthCheckResponse
@@ -1629,6 +3583,28 @@ var file_strategy_v1_strategy_proto_goTypes = []any{
 	(*StrategyRun)(nil),                   // 19: strategy.v1.StrategyRun
 	(*GetStrategyRunsRequest)(nil),        // 20: strategy.v1.GetStrategyRunsRequest
 	(*GetStrategyRunsResponse)(nil),       // 21: strategy.v1.GetStrategyRunsResponse
+	(*MetricDef)(nil),                     // 22: strategy.v1.MetricDef
+	(*EtfHolding)(nil),                    // 23: strategy.v1.EtfHolding
+	(*EtfSignal)(nil),                     // 24: strategy.v1.EtfSignal
+	(*BacktestSummary)(nil),               // 25: strategy.v1.BacktestSummary
+	(*StrategyInfo)(nil),                  // 26: strategy.v1.StrategyInfo
+	(*ListStrategiesRequest)(nil),         // 27: strategy.v1.ListStrategiesRequest
+	(*ListStrategiesResponse)(nil),        // 28: strategy.v1.ListStrategiesResponse
+	(*BasicsStatus)(nil),                  // 29: strategy.v1.BasicsStatus
+	(*GetEtfStrategyRequest)(nil),         // 30: strategy.v1.GetEtfStrategyRequest
+	(*EtfSwitch)(nil),                     // 31: strategy.v1.EtfSwitch
+	(*GridLevel)(nil),                     // 32: strategy.v1.GridLevel
+	(*GridPlan)(nil),                      // 33: strategy.v1.GridPlan
+	(*GetEtfStrategyResponse)(nil),        // 34: strategy.v1.GetEtfStrategyResponse
+	(*GetGridPlanRequest)(nil),            // 35: strategy.v1.GetGridPlanRequest
+	(*GetGridPlanResponse)(nil),           // 36: strategy.v1.GetGridPlanResponse
+	(*LimitUpItem)(nil),                   // 37: strategy.v1.LimitUpItem
+	(*LimitUpVariant)(nil),                // 38: strategy.v1.LimitUpVariant
+	(*GetLimitUpsRequest)(nil),            // 39: strategy.v1.GetLimitUpsRequest
+	(*GetLimitUpsResponse)(nil),           // 40: strategy.v1.GetLimitUpsResponse
+	(*RunLimitUpBacktestRequest)(nil),     // 41: strategy.v1.RunLimitUpBacktestRequest
+	(*RunLimitUpBacktestResponse)(nil),    // 42: strategy.v1.RunLimitUpBacktestResponse
+	nil,                                   // 43: strategy.v1.EtfSignal.MetricsEntry
 }
 var file_strategy_v1_strategy_proto_depIdxs = []int32{
 	5,  // 0: strategy.v1.Recommendation.factors:type_name -> strategy.v1.FactorScore
@@ -1637,27 +3613,55 @@ var file_strategy_v1_strategy_proto_depIdxs = []int32{
 	14, // 3: strategy.v1.RunBacktestResponse.equity_curve:type_name -> strategy.v1.EquityPoint
 	17, // 4: strategy.v1.OptimizePortfolioResponse.assets:type_name -> strategy.v1.PortfolioAsset
 	19, // 5: strategy.v1.GetStrategyRunsResponse.runs:type_name -> strategy.v1.StrategyRun
-	0,  // 6: strategy.v1.StrategyService.HealthCheck:input_type -> strategy.v1.HealthCheckRequest
-	2,  // 7: strategy.v1.StrategyService.RunStrategy:input_type -> strategy.v1.RunStrategyRequest
-	4,  // 8: strategy.v1.StrategyService.GetRecommendations:input_type -> strategy.v1.GetRecommendationsRequest
-	9,  // 9: strategy.v1.StrategyService.GetPerformanceSummary:input_type -> strategy.v1.GetPerformanceSummaryRequest
-	11, // 10: strategy.v1.StrategyService.TrackRecommendations:input_type -> strategy.v1.TrackRecommendationsRequest
-	13, // 11: strategy.v1.StrategyService.RunBacktest:input_type -> strategy.v1.RunBacktestRequest
-	16, // 12: strategy.v1.StrategyService.OptimizePortfolio:input_type -> strategy.v1.OptimizePortfolioRequest
-	20, // 13: strategy.v1.StrategyService.GetStrategyRuns:input_type -> strategy.v1.GetStrategyRunsRequest
-	1,  // 14: strategy.v1.StrategyService.HealthCheck:output_type -> strategy.v1.HealthCheckResponse
-	3,  // 15: strategy.v1.StrategyService.RunStrategy:output_type -> strategy.v1.RunStrategyResponse
-	7,  // 16: strategy.v1.StrategyService.GetRecommendations:output_type -> strategy.v1.GetRecommendationsResponse
-	10, // 17: strategy.v1.StrategyService.GetPerformanceSummary:output_type -> strategy.v1.GetPerformanceSummaryResponse
-	12, // 18: strategy.v1.StrategyService.TrackRecommendations:output_type -> strategy.v1.TrackRecommendationsResponse
-	15, // 19: strategy.v1.StrategyService.RunBacktest:output_type -> strategy.v1.RunBacktestResponse
-	18, // 20: strategy.v1.StrategyService.OptimizePortfolio:output_type -> strategy.v1.OptimizePortfolioResponse
-	21, // 21: strategy.v1.StrategyService.GetStrategyRuns:output_type -> strategy.v1.GetStrategyRunsResponse
-	14, // [14:22] is the sub-list for method output_type
-	6,  // [6:14] is the sub-list for method input_type
-	6,  // [6:6] is the sub-list for extension type_name
-	6,  // [6:6] is the sub-list for extension extendee
-	0,  // [0:6] is the sub-list for field type_name
+	23, // 6: strategy.v1.EtfSignal.assets:type_name -> strategy.v1.EtfHolding
+	43, // 7: strategy.v1.EtfSignal.metrics:type_name -> strategy.v1.EtfSignal.MetricsEntry
+	22, // 8: strategy.v1.StrategyInfo.metrics:type_name -> strategy.v1.MetricDef
+	24, // 9: strategy.v1.StrategyInfo.signal:type_name -> strategy.v1.EtfSignal
+	25, // 10: strategy.v1.StrategyInfo.backtest_year:type_name -> strategy.v1.BacktestSummary
+	26, // 11: strategy.v1.ListStrategiesResponse.strategies:type_name -> strategy.v1.StrategyInfo
+	29, // 12: strategy.v1.ListStrategiesResponse.basics:type_name -> strategy.v1.BasicsStatus
+	24, // 13: strategy.v1.EtfSwitch.target:type_name -> strategy.v1.EtfSignal
+	32, // 14: strategy.v1.GridPlan.levels:type_name -> strategy.v1.GridLevel
+	26, // 15: strategy.v1.GetEtfStrategyResponse.strategy:type_name -> strategy.v1.StrategyInfo
+	24, // 16: strategy.v1.GetEtfStrategyResponse.signal:type_name -> strategy.v1.EtfSignal
+	15, // 17: strategy.v1.GetEtfStrategyResponse.backtest:type_name -> strategy.v1.RunBacktestResponse
+	31, // 18: strategy.v1.GetEtfStrategyResponse.switches:type_name -> strategy.v1.EtfSwitch
+	33, // 19: strategy.v1.GetEtfStrategyResponse.grid_plan:type_name -> strategy.v1.GridPlan
+	33, // 20: strategy.v1.GetGridPlanResponse.plan:type_name -> strategy.v1.GridPlan
+	37, // 21: strategy.v1.GetLimitUpsResponse.items:type_name -> strategy.v1.LimitUpItem
+	38, // 22: strategy.v1.GetLimitUpsResponse.variants:type_name -> strategy.v1.LimitUpVariant
+	14, // 23: strategy.v1.RunLimitUpBacktestResponse.equity_curve:type_name -> strategy.v1.EquityPoint
+	0,  // 24: strategy.v1.StrategyService.HealthCheck:input_type -> strategy.v1.HealthCheckRequest
+	2,  // 25: strategy.v1.StrategyService.RunStrategy:input_type -> strategy.v1.RunStrategyRequest
+	4,  // 26: strategy.v1.StrategyService.GetRecommendations:input_type -> strategy.v1.GetRecommendationsRequest
+	9,  // 27: strategy.v1.StrategyService.GetPerformanceSummary:input_type -> strategy.v1.GetPerformanceSummaryRequest
+	11, // 28: strategy.v1.StrategyService.TrackRecommendations:input_type -> strategy.v1.TrackRecommendationsRequest
+	13, // 29: strategy.v1.StrategyService.RunBacktest:input_type -> strategy.v1.RunBacktestRequest
+	16, // 30: strategy.v1.StrategyService.OptimizePortfolio:input_type -> strategy.v1.OptimizePortfolioRequest
+	20, // 31: strategy.v1.StrategyService.GetStrategyRuns:input_type -> strategy.v1.GetStrategyRunsRequest
+	27, // 32: strategy.v1.StrategyService.ListStrategies:input_type -> strategy.v1.ListStrategiesRequest
+	30, // 33: strategy.v1.StrategyService.GetEtfStrategy:input_type -> strategy.v1.GetEtfStrategyRequest
+	35, // 34: strategy.v1.StrategyService.GetGridPlan:input_type -> strategy.v1.GetGridPlanRequest
+	39, // 35: strategy.v1.StrategyService.GetLimitUps:input_type -> strategy.v1.GetLimitUpsRequest
+	41, // 36: strategy.v1.StrategyService.RunLimitUpBacktest:input_type -> strategy.v1.RunLimitUpBacktestRequest
+	1,  // 37: strategy.v1.StrategyService.HealthCheck:output_type -> strategy.v1.HealthCheckResponse
+	3,  // 38: strategy.v1.StrategyService.RunStrategy:output_type -> strategy.v1.RunStrategyResponse
+	7,  // 39: strategy.v1.StrategyService.GetRecommendations:output_type -> strategy.v1.GetRecommendationsResponse
+	10, // 40: strategy.v1.StrategyService.GetPerformanceSummary:output_type -> strategy.v1.GetPerformanceSummaryResponse
+	12, // 41: strategy.v1.StrategyService.TrackRecommendations:output_type -> strategy.v1.TrackRecommendationsResponse
+	15, // 42: strategy.v1.StrategyService.RunBacktest:output_type -> strategy.v1.RunBacktestResponse
+	18, // 43: strategy.v1.StrategyService.OptimizePortfolio:output_type -> strategy.v1.OptimizePortfolioResponse
+	21, // 44: strategy.v1.StrategyService.GetStrategyRuns:output_type -> strategy.v1.GetStrategyRunsResponse
+	28, // 45: strategy.v1.StrategyService.ListStrategies:output_type -> strategy.v1.ListStrategiesResponse
+	34, // 46: strategy.v1.StrategyService.GetEtfStrategy:output_type -> strategy.v1.GetEtfStrategyResponse
+	36, // 47: strategy.v1.StrategyService.GetGridPlan:output_type -> strategy.v1.GetGridPlanResponse
+	40, // 48: strategy.v1.StrategyService.GetLimitUps:output_type -> strategy.v1.GetLimitUpsResponse
+	42, // 49: strategy.v1.StrategyService.RunLimitUpBacktest:output_type -> strategy.v1.RunLimitUpBacktestResponse
+	37, // [37:50] is the sub-list for method output_type
+	24, // [24:37] is the sub-list for method input_type
+	24, // [24:24] is the sub-list for extension type_name
+	24, // [24:24] is the sub-list for extension extendee
+	0,  // [0:24] is the sub-list for field type_name
 }
 
 func init() { file_strategy_v1_strategy_proto_init() }
@@ -1671,7 +3675,7 @@ func file_strategy_v1_strategy_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_strategy_v1_strategy_proto_rawDesc), len(file_strategy_v1_strategy_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   22,
+			NumMessages:   44,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

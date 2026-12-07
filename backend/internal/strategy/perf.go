@@ -24,11 +24,19 @@ type WeekPerf struct {
 	WinRateMonth float64
 }
 
-// GetPerformanceSummaryNow 按周聚合推荐表现（已跟踪的推荐才计入收益统计）。
-func (s *Server) GetPerformanceSummaryNow(ctx context.Context) (*PerformanceSummary, error) {
+// GetPerformanceSummaryNow 按周聚合某个策略的推荐表现（已跟踪的推荐才计入收益统计）。
+// strategyCode 为空时取 multi_factor（与默认推荐列表一致）。
+func (s *Server) GetPerformanceSummaryNow(ctx context.Context, strategyCode string) (*PerformanceSummary, error) {
+	if strategyCode == "" {
+		strategyCode = "multi_factor"
+	}
+	var st database.Strategy
+	if err := s.DB.WithContext(ctx).Where("code = ?", strategyCode).First(&st).Error; err != nil {
+		return nil, err
+	}
 	var recs []database.Recommendation
 	if err := s.DB.WithContext(ctx).
-		Where("strategy_id = (SELECT id FROM strategies WHERE code = 'multi_factor')").
+		Where("strategy_id = ?", st.ID).
 		Order("week DESC").Find(&recs).Error; err != nil {
 		return nil, err
 	}

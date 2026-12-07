@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -20,7 +21,8 @@ import (
 // 这是东财/腾讯网页接口被封时的稳定替代源。
 //
 // 接口能力与本项目口径的对应：
-//   - daily         → 不复权日线（vol 手→股，amount 千元→元）
+//   - daily         → 不复权日线（vol 手→股，amount 千元→元）；按 trade_date 取全市场、带 pre_close
+//   - daily_basic   → 每日指标（股息率 / 市值 / 估值；免费档 1 次/分钟，单次可返回全市场）
 //   - adj_factor    → 复权因子（后复权口径，与 docs/data-conventions.md 第 1 节一致，
 //     可直接入库，无需从 hfq/raw 推导）
 //   - stock_basic   → 股票列表
@@ -194,7 +196,7 @@ func (t *Tushare) StockKlines(ctx context.Context, market int, code, beg, end st
 	if end != "" {
 		params["end_date"] = tsYmd8(end)
 	}
-	rows, err := t.call(ctx, "daily", params, "trade_date,open,high,low,close,vol,amount")
+	rows, err := t.call(ctx, "daily", params, "trade_date,open,high,low,close,pre_close,vol,amount")
 	if err != nil {
 		return nil, err
 	}
@@ -205,16 +207,114 @@ func (t *Tushare) StockKlines(ctx context.Context, market int, code, beg, end st
 			continue
 		}
 		out = append(out, KlineRow{
-			Date:   d,
-			Open:   tsF(r["open"]),
-			High:   tsF(r["high"]),
-			Low:    tsF(r["low"]),
-			Close:  tsF(r["close"]),
-			Volume: int64(tsF(r["vol"]) * 100), // 手 → 股
-			Amount: tsF(r["amount"]) * 1000,    // 千元 → 元
+			Date:     d,
+			Open:     tsF(r["open"]),
+			High:     tsF(r["high"]),
+			Low:      tsF(r["low"]),
+			Close:    tsF(r["close"]),
+			PreClose: tsF(r["pre_close"]),
+			Volume:   int64(tsF(r["vol"]) * 100), // 手 → 股
+			Amount:   tsF(r["amount"]) * 1000,    // 千元 → 元
 		})
 	}
 	sortKlinesByDate(out)
+	return out, nil
+}
+
+// DailyByDate 按交易日一次拉取全市场日线（自动 offset 分页，单页 tsMaxRows 行）。
+// 免费档 daily 可高频调用：全市场一天约 2 次请求，是增量同步与复权因子重算的批量路径。
+func (t *Tushare) DailyByDate(ctx context.Context, date string) ([]KlineRow, error) {
+	var out []KlineRow
+	seen := map[string]bool{}
+	for offset := 0; ; offset += tsMaxRows {
+		rows, err := t.call(ctx, "daily", map[string]any{
+			"trade_date": tsYmd8(date), "offset": offset, "limit": tsMaxRows,
+		}, "ts_code,trade_date,open,high,low,close,pre_close,vol,amount")
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range rows {
+			// ts_code → 本项目 6 位代码（去掉 .SH/.SZ/.BJ 后缀）
+			code := strings.TrimSuffix(strings.TrimSuffix(strings.TrimSuffix(tsStr(r["ts_code"]), ".SH"), ".SZ"), ".BJ")
+			d := tsYmdDash(tsStr(r["trade_date"]))
+			if code == "" || d == "" || seen[code+d] {
+				continue
+			}
+			seen[code+d] = true
+			out = append(out, KlineRow{
+				Code:     code,
+				Date:     d,
+				Open:     tsF(r["open"]),
+				High:     tsF(r["high"]),
+				Low:      tsF(r["low"]),
+				Close:    tsF(r["close"]),
+				PreClose: tsF(r["pre_close"]),
+				Volume:   int64(tsF(r["vol"]) * 100), // 手 → 股
+				Amount:   tsF(r["amount"]) * 1000,    // 千元 → 元
+			})
+		}
+		if len(rows) < tsMaxRows {
+			break
+		}
+	}
+	return out, nil
+}
+
+// BasicsByDate 按交易日拉取全市场每日指标的一页（daily_basic；市值与股本换算为元 / 股）。
+// 只发起一次调用：该接口每天只有几次额度，翻页由调用方按额度决定。
+func (t *Tushare) BasicsByDate(ctx context.Context, date string, offset, limit int) ([]BasicRow, error) {
+	if limit <= 0 || limit > 6000 {
+		limit = 6000 // 接口单次返回上限
+	}
+	rows, err := t.call(ctx, "daily_basic", map[string]any{
+		"trade_date": tsYmd8(date), "offset": offset, "limit": limit,
+	}, "ts_code,trade_date,close,pe_ttm,pb,dv_ratio,dv_ttm,total_share,float_share,total_mv,circ_mv,turnover_rate")
+	if err != nil {
+		return nil, err
+	}
+	seen := make(map[string]bool, len(rows))
+	out := make([]BasicRow, 0, len(rows))
+	for _, r := range rows {
+		code := strings.TrimSuffix(strings.TrimSuffix(strings.TrimSuffix(tsStr(r["ts_code"]), ".SH"), ".SZ"), ".BJ")
+		if code == "" || seen[code] {
+			continue
+		}
+		seen[code] = true
+		out = append(out, BasicRow{
+			Code:         code,
+			Close:        tsF(r["close"]),
+			PETtm:        tsF(r["pe_ttm"]),
+			PB:           tsF(r["pb"]),
+			DVRatio:      tsF(r["dv_ratio"]),
+			DVTtm:        tsF(r["dv_ttm"]),
+			TotalShare:   tsF(r["total_share"]) * 10000, // 万股 → 股
+			FloatShare:   tsF(r["float_share"]) * 10000, // 万股 → 股
+			TotalMV:      tsF(r["total_mv"]) * 10000,    // 万元 → 元
+			CircMV:       tsF(r["circ_mv"]) * 10000,     // 万元 → 元
+			TurnoverRate: tsF(r["turnover_rate"]),
+		})
+	}
+	return out, nil
+}
+
+// TradeCalendar 交易所开休市安排（trade_cal，上交所口径，全市场通用），按日期升序。
+// 包含未来日期：交易所年底公布下一年的休市安排后，就能一直延伸到明年年底。
+func (t *Tushare) TradeCalendar(ctx context.Context, beg, end string) ([]CalendarDay, error) {
+	rows, err := t.call(ctx, "trade_cal", map[string]any{
+		"exchange": "SSE", "start_date": tsYmd8(beg), "end_date": tsYmd8(end),
+	}, "cal_date,is_open")
+	if err != nil {
+		return nil, err
+	}
+	out := make([]CalendarDay, 0, len(rows))
+	for _, r := range rows {
+		d := tsStr(r["cal_date"])
+		if len(d) != 8 {
+			continue
+		}
+		out = append(out, CalendarDay{Date: d[:4] + "-" + d[4:6] + "-" + d[6:8], Open: tsF(r["is_open"]) == 1})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Date < out[j].Date })
 	return out, nil
 }
 

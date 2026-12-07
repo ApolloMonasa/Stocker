@@ -27,6 +27,11 @@ const (
 	StrategyService_RunBacktest_FullMethodName           = "/strategy.v1.StrategyService/RunBacktest"
 	StrategyService_OptimizePortfolio_FullMethodName     = "/strategy.v1.StrategyService/OptimizePortfolio"
 	StrategyService_GetStrategyRuns_FullMethodName       = "/strategy.v1.StrategyService/GetStrategyRuns"
+	StrategyService_ListStrategies_FullMethodName        = "/strategy.v1.StrategyService/ListStrategies"
+	StrategyService_GetEtfStrategy_FullMethodName        = "/strategy.v1.StrategyService/GetEtfStrategy"
+	StrategyService_GetGridPlan_FullMethodName           = "/strategy.v1.StrategyService/GetGridPlan"
+	StrategyService_GetLimitUps_FullMethodName           = "/strategy.v1.StrategyService/GetLimitUps"
+	StrategyService_RunLimitUpBacktest_FullMethodName    = "/strategy.v1.StrategyService/RunLimitUpBacktest"
 )
 
 // StrategyServiceClient is the client API for StrategyService service.
@@ -48,6 +53,17 @@ type StrategyServiceClient interface {
 	// 组合优化（最优夏普权重 + 整手资金分配）
 	OptimizePortfolio(ctx context.Context, in *OptimizePortfolioRequest, opts ...grpc.CallOption) (*OptimizePortfolioResponse, error)
 	GetStrategyRuns(ctx context.Context, in *GetStrategyRunsRequest, opts ...grpc.CallOption) (*GetStrategyRunsResponse, error)
+	// ---- 社区策略 ----
+	// 策略注册表：选股类、ETF 类、事件类的元数据与当前状态
+	ListStrategies(ctx context.Context, in *ListStrategiesRequest, opts ...grpc.CallOption) (*ListStrategiesResponse, error)
+	// ETF 策略详情：当前目标、区间回测、目标变化记录（网格策略附带网格计划）
+	GetEtfStrategy(ctx context.Context, in *GetEtfStrategyRequest, opts ...grpc.CallOption) (*GetEtfStrategyResponse, error)
+	// 网格计划：按预算换算的各档挂单参考
+	GetGridPlan(ctx context.Context, in *GetGridPlanRequest, opts ...grpc.CallOption) (*GetGridPlanResponse, error)
+	// 涨停监测：某日收盘封板名单
+	GetLimitUps(ctx context.Context, in *GetLimitUpsRequest, opts ...grpc.CallOption) (*GetLimitUpsResponse, error)
+	// 打板「次日开盘买」可执行口径回测
+	RunLimitUpBacktest(ctx context.Context, in *RunLimitUpBacktestRequest, opts ...grpc.CallOption) (*RunLimitUpBacktestResponse, error)
 }
 
 type strategyServiceClient struct {
@@ -138,6 +154,56 @@ func (c *strategyServiceClient) GetStrategyRuns(ctx context.Context, in *GetStra
 	return out, nil
 }
 
+func (c *strategyServiceClient) ListStrategies(ctx context.Context, in *ListStrategiesRequest, opts ...grpc.CallOption) (*ListStrategiesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListStrategiesResponse)
+	err := c.cc.Invoke(ctx, StrategyService_ListStrategies_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *strategyServiceClient) GetEtfStrategy(ctx context.Context, in *GetEtfStrategyRequest, opts ...grpc.CallOption) (*GetEtfStrategyResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetEtfStrategyResponse)
+	err := c.cc.Invoke(ctx, StrategyService_GetEtfStrategy_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *strategyServiceClient) GetGridPlan(ctx context.Context, in *GetGridPlanRequest, opts ...grpc.CallOption) (*GetGridPlanResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetGridPlanResponse)
+	err := c.cc.Invoke(ctx, StrategyService_GetGridPlan_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *strategyServiceClient) GetLimitUps(ctx context.Context, in *GetLimitUpsRequest, opts ...grpc.CallOption) (*GetLimitUpsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetLimitUpsResponse)
+	err := c.cc.Invoke(ctx, StrategyService_GetLimitUps_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *strategyServiceClient) RunLimitUpBacktest(ctx context.Context, in *RunLimitUpBacktestRequest, opts ...grpc.CallOption) (*RunLimitUpBacktestResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RunLimitUpBacktestResponse)
+	err := c.cc.Invoke(ctx, StrategyService_RunLimitUpBacktest_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // StrategyServiceServer is the server API for StrategyService service.
 // All implementations must embed UnimplementedStrategyServiceServer
 // for forward compatibility.
@@ -157,6 +223,17 @@ type StrategyServiceServer interface {
 	// 组合优化（最优夏普权重 + 整手资金分配）
 	OptimizePortfolio(context.Context, *OptimizePortfolioRequest) (*OptimizePortfolioResponse, error)
 	GetStrategyRuns(context.Context, *GetStrategyRunsRequest) (*GetStrategyRunsResponse, error)
+	// ---- 社区策略 ----
+	// 策略注册表：选股类、ETF 类、事件类的元数据与当前状态
+	ListStrategies(context.Context, *ListStrategiesRequest) (*ListStrategiesResponse, error)
+	// ETF 策略详情：当前目标、区间回测、目标变化记录（网格策略附带网格计划）
+	GetEtfStrategy(context.Context, *GetEtfStrategyRequest) (*GetEtfStrategyResponse, error)
+	// 网格计划：按预算换算的各档挂单参考
+	GetGridPlan(context.Context, *GetGridPlanRequest) (*GetGridPlanResponse, error)
+	// 涨停监测：某日收盘封板名单
+	GetLimitUps(context.Context, *GetLimitUpsRequest) (*GetLimitUpsResponse, error)
+	// 打板「次日开盘买」可执行口径回测
+	RunLimitUpBacktest(context.Context, *RunLimitUpBacktestRequest) (*RunLimitUpBacktestResponse, error)
 	mustEmbedUnimplementedStrategyServiceServer()
 }
 
@@ -190,6 +267,21 @@ func (UnimplementedStrategyServiceServer) OptimizePortfolio(context.Context, *Op
 }
 func (UnimplementedStrategyServiceServer) GetStrategyRuns(context.Context, *GetStrategyRunsRequest) (*GetStrategyRunsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetStrategyRuns not implemented")
+}
+func (UnimplementedStrategyServiceServer) ListStrategies(context.Context, *ListStrategiesRequest) (*ListStrategiesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListStrategies not implemented")
+}
+func (UnimplementedStrategyServiceServer) GetEtfStrategy(context.Context, *GetEtfStrategyRequest) (*GetEtfStrategyResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetEtfStrategy not implemented")
+}
+func (UnimplementedStrategyServiceServer) GetGridPlan(context.Context, *GetGridPlanRequest) (*GetGridPlanResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetGridPlan not implemented")
+}
+func (UnimplementedStrategyServiceServer) GetLimitUps(context.Context, *GetLimitUpsRequest) (*GetLimitUpsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetLimitUps not implemented")
+}
+func (UnimplementedStrategyServiceServer) RunLimitUpBacktest(context.Context, *RunLimitUpBacktestRequest) (*RunLimitUpBacktestResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RunLimitUpBacktest not implemented")
 }
 func (UnimplementedStrategyServiceServer) mustEmbedUnimplementedStrategyServiceServer() {}
 func (UnimplementedStrategyServiceServer) testEmbeddedByValue()                         {}
@@ -356,6 +448,96 @@ func _StrategyService_GetStrategyRuns_Handler(srv interface{}, ctx context.Conte
 	return interceptor(ctx, in, info, handler)
 }
 
+func _StrategyService_ListStrategies_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListStrategiesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(StrategyServiceServer).ListStrategies(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: StrategyService_ListStrategies_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(StrategyServiceServer).ListStrategies(ctx, req.(*ListStrategiesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _StrategyService_GetEtfStrategy_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetEtfStrategyRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(StrategyServiceServer).GetEtfStrategy(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: StrategyService_GetEtfStrategy_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(StrategyServiceServer).GetEtfStrategy(ctx, req.(*GetEtfStrategyRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _StrategyService_GetGridPlan_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetGridPlanRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(StrategyServiceServer).GetGridPlan(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: StrategyService_GetGridPlan_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(StrategyServiceServer).GetGridPlan(ctx, req.(*GetGridPlanRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _StrategyService_GetLimitUps_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetLimitUpsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(StrategyServiceServer).GetLimitUps(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: StrategyService_GetLimitUps_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(StrategyServiceServer).GetLimitUps(ctx, req.(*GetLimitUpsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _StrategyService_RunLimitUpBacktest_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RunLimitUpBacktestRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(StrategyServiceServer).RunLimitUpBacktest(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: StrategyService_RunLimitUpBacktest_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(StrategyServiceServer).RunLimitUpBacktest(ctx, req.(*RunLimitUpBacktestRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // StrategyService_ServiceDesc is the grpc.ServiceDesc for StrategyService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -394,6 +576,26 @@ var StrategyService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetStrategyRuns",
 			Handler:    _StrategyService_GetStrategyRuns_Handler,
+		},
+		{
+			MethodName: "ListStrategies",
+			Handler:    _StrategyService_ListStrategies_Handler,
+		},
+		{
+			MethodName: "GetEtfStrategy",
+			Handler:    _StrategyService_GetEtfStrategy_Handler,
+		},
+		{
+			MethodName: "GetGridPlan",
+			Handler:    _StrategyService_GetGridPlan_Handler,
+		},
+		{
+			MethodName: "GetLimitUps",
+			Handler:    _StrategyService_GetLimitUps_Handler,
+		},
+		{
+			MethodName: "RunLimitUpBacktest",
+			Handler:    _StrategyService_RunLimitUpBacktest_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

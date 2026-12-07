@@ -84,7 +84,7 @@ type weekFeatures struct {
 // 标签用决策日→下一交易周的收益，二者严格时序分离）。
 // 周频 ML 推荐与 walk-forward 回测共用。
 func (s *Server) buildWeekFeatures(series map[string]*StockSeries, reports map[string][]Report,
-	decisionDates, openDates []string, benchClose map[string]float64) map[string]*weekFeatures {
+	decisionDates, openDates []string, benchClose map[string]float64, fo FactorOptions) map[string]*weekFeatures {
 
 	benchRets := benchRetsFromCloses(benchClose)
 	openIdx := make(map[string]int, len(openDates))
@@ -99,7 +99,7 @@ func (s *Server) buildWeekFeatures(series map[string]*StockSeries, reports map[s
 				sliced[code] = sub
 			}
 		}
-		fields := s.computeFactorFields(sliced, reports, d, benchRets)
+		fields := s.computeFactorFields(sliced, reports, d, benchRets, fo)
 
 		// 周基准收益（决策日 → +5 交易日）
 		benchRet, hasBench := 0.0, false
@@ -113,14 +113,25 @@ func (s *Server) buildWeekFeatures(series map[string]*StockSeries, reports map[s
 			}
 		}
 
-		wf := &weekFeatures{
-			Codes: make([]string, 0, len(fields.Raw)),
-			Inds:  make([]string, 0, len(fields.Raw)),
-		}
-		for code, ss := range sliced {
-			if _, ok := fields.Raw[code]; !ok {
-				continue
+		// 样本顺序固定为代码升序。以前按 map 的遍历顺序追加，每次运行都不一样：逻辑回归的 mini-batch 是按下标打乱的，
+		// 梯度提升树的行采样也按下标抽——同一区间、同一份数据，每次训练出的模型都不同，回测结果跟着变
+		// （逻辑回归同一区间三次回测是 -1.2% / -8.8% / -10.5%）。
+		codes := make([]string, 0, len(sliced))
+		for code := range sliced {
+			if _, ok := fields.Raw[code]; ok {
+				codes = append(codes, code)
 			}
+		}
+		sort.Strings(codes)
+
+		wf := &weekFeatures{
+			Codes: make([]string, 0, len(codes)),
+			X:     make([][]float64, 0, len(codes)),
+			Y:     make([]float64, 0, len(codes)),
+			Inds:  make([]string, 0, len(codes)),
+		}
+		for _, code := range codes {
+			ss := sliced[code]
 			y := -1.0
 			if hasBench {
 				// 下周收盘在原始全序列上二分（切片只到决策日）
@@ -271,7 +282,7 @@ func (s *Server) RunMLStrategy(ctx context.Context, algo, week, dataDate string,
 	benchRets := benchRetsFromCloses(bench)
 
 	// 逐周构造训练样本（历史决策日，特征与标签严格时序分离）
-	featuresByDate := s.buildWeekFeatures(series, reports, decisionDates, openDates, bench)
+	featuresByDate := s.buildWeekFeatures(series, reports, decisionDates, openDates, bench, FactorOptions{Neutralize: params.Neutralize})
 	var X [][]float64
 	var Y []float64
 	var weeks []string
@@ -301,7 +312,7 @@ func (s *Server) RunMLStrategy(ctx context.Context, algo, week, dataDate string,
 			slicedNow[code] = sub
 		}
 	}
-	curFields := s.computeFactorFields(slicedNow, reports, dataDate, benchRets)
+	curFields := s.computeFactorFields(slicedNow, reports, dataDate, benchRets, FactorOptions{Neutralize: params.Neutralize})
 
 	if len(X) < 5000 {
 		return nil, nil, fmt.Errorf("训练样本不足（%d），先完成全市场回填与财务同步", len(X))
@@ -324,8 +335,8 @@ func (s *Server) RunMLStrategy(ctx context.Context, algo, week, dataDate string,
 	meta := &mlTrainMeta{Samples: len(X), TrainWeeks: countBefore(weeks, splitWeek), ValWeeks: len(weeks) - countBefore(weeks, splitWeek)}
 	meta.PositiveRate = pos / float64(len(trY))
 
-	// 训练 + 本周推理
-	predict := func(row []float64) float64 { return 0 }
+	// 训练 + 本周推理（两个分支都会给 predict 赋值，未知算法走 default 直接返回）
+	var predict func(row []float64) float64
 	switch algo {
 	case "logreg":
 		m := ml.TrainLogistic(trX, trY, vX, vY, hyper.Epochs, hyper.LR, hyper.L2, 42)
@@ -370,7 +381,7 @@ func (s *Server) RunMLStrategy(ctx context.Context, algo, week, dataDate string,
 			PriceAtRec: ss.Closes[len(ss.Closes)-1],
 		})
 	}
-	sort.Slice(candidates, func(i, j int) bool { return candidates[i].Score > candidates[j].Score })
+	sort.Slice(candidates, func(i, j int) bool { return lessCandidate(candidates[i], candidates[j]) })
 	topN := params.TopN
 	if topN <= 0 {
 		topN = s.Cfg.DefaultTopN
@@ -402,6 +413,16 @@ func countBefore(weeks []string, split string) int {
 		}
 	}
 	return n
+}
+
+// lessCandidate 候选排序：分数降序，同分按代码升序。只按分数排时不稳定的排序加上 map 的随机遍历顺序，
+// 同分的股票谁排前面全看运气——梯度提升树的打分是若干棵树的叶子值之和，同分的很多，卡在前 10 名边界上的
+// 那几只每周都可能不同。社区策略的并列规则（lessItems）也是同分按代码升序，两边一致。
+func lessCandidate(a, b Candidate) bool {
+	if a.Score != b.Score {
+		return a.Score > b.Score
+	}
+	return a.Code < b.Code
 }
 
 // saveModelFile 模型存档到 data/models/。

@@ -107,6 +107,15 @@ func (r *Runner) SyncDailyBarsBackfill(ctx context.Context, codes []string) erro
 // 覆盖漏抓补数——每次从最后交易日重拉，窗口内的缺口自动补齐。
 func (r *Runner) SyncDailyBarsIncremental(ctx context.Context, codes []string) error {
 	return r.run(ctx, "daily_bars_incremental", func(ctx context.Context) (any, error) {
+		// 配置了 Tushare 且未限定股票范围时，优先走按日全市场：每天约 2 次请求，
+		// 且复权因子按昨收链式重算（不受多源后复权基准不一致的影响）。失败再回退逐股增量。
+		if _, ok := r.Src.(adapter.DailyByDateSource); ok && len(codes) == 0 {
+			if err := r.SyncDailyByDate(ctx, "", ""); err == nil {
+				return map[string]any{"stocks": 0, "done": 0, "failed": 0, "rows": 0, "via": "bars_by_date"}, nil
+			} else {
+				r.Log.Warn("bars by date failed, fallback to per-stock incremental", "error", err)
+			}
+		}
 		stocks, err := r.loadStocks(ctx, codes)
 		if err != nil {
 			return nil, err

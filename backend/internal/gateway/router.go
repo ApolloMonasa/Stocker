@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 
 	mdpb "stocker/backend/pkg/proto/marketdata/v1"
 	stpb "stocker/backend/pkg/proto/strategy/v1"
@@ -21,14 +22,14 @@ const ctxUserID = "user_id"
 
 // NewRouter 构建 gateway 的 HTTP 路由。staticDir 非空时托管前端（SPA 回退到 index.html）。
 // adminToken 非空时 /api/v1/admin/* 需携带 X-Admin-Token 头（公网部署必需，本地可留空）。
-func NewRouter(log *slog.Logger, cl *Clients, corsOrigins []string, staticDir, adminToken string) *gin.Engine {
+func NewRouter(log *slog.Logger, cl *Clients, db *gorm.DB, corsOrigins []string, staticDir, adminToken, authSecret string) *gin.Engine {
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
 	r.Use(gin.Recovery(), requestLog(log), cors(corsOrigins))
 
 	r.GET("/healthz", healthz(cl))
 
-	api := r.Group("/api/v1", authStub())
+	api := r.Group("/api/v1", authMiddleware(authSecret))
 	api.GET("/meta", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{
 			"name":    "stocker",
@@ -36,6 +37,11 @@ func NewRouter(log *slog.Logger, cl *Clients, corsOrigins []string, staticDir, a
 			"user_id": userID(c),
 		})
 	})
+	auth := authDeps{db: db, secret: authSecret, log: log}
+	api.POST("/auth/register", auth.handleRegister)
+	api.POST("/auth/login", auth.handleLogin)
+	api.GET("/auth/me", auth.handleMe)
+
 	registerAPI(api, cl, adminToken)
 
 	if staticDir != "" {
@@ -57,14 +63,8 @@ func NewRouter(log *slog.Logger, cl *Clients, corsOrigins []string, staticDir, a
 	return r
 }
 
-// authStub 鉴权中间件桩：v1 固定注入默认个人用户（id=1）。
-// TODO(auth-service): 校验 JWT 并解析 user_id，策略与推荐按用户隔离。
-func authStub() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		c.Set(ctxUserID, int64(1))
-		c.Next()
-	}
-}
+// （鉴权中间件见 auth.go：authMiddleware——有效 Bearer token 注入真实 user_id，
+// 否则保持默认个人用户 id=1，与 v1 行为兼容。）
 
 func userID(c *gin.Context) int64 {
 	v, ok := c.Get(ctxUserID)

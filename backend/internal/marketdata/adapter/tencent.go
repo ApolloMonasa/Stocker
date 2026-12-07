@@ -243,6 +243,21 @@ func (t *Tencent) StockHfqCloses(ctx context.Context, market int, code, beg, end
 	return m, nil
 }
 
+// StockQfqCloses 前复权收盘价 map[date]close。
+// 注意：场内基金（ETF）只能用前复权——腾讯给 ETF 的后复权带加性分量（像把累计现金分红直接加回价格），
+// 酒ETF 2024 年 9 月底连续涨停时它的后复权每天只涨 6% 左右、而前复权与原始价一致（10%）。
+func (t *Tencent) StockQfqCloses(ctx context.Context, market int, code, beg, end string) (map[string]float64, error) {
+	rows, err := t.fetchKlines(ctx, txSymbol(market, code), beg, end, "qfq")
+	if err != nil {
+		return nil, err
+	}
+	m := make(map[string]float64, len(rows))
+	for _, r := range rows {
+		m[r.Date] = r.Close
+	}
+	return m, nil
+}
+
 // IndexKlines 指数（sh 前缀，fq 参数仅为满足接口格式，返回即原始价）。
 func (t *Tencent) IndexKlines(ctx context.Context, indexCode, beg, end string) ([]KlineRow, error) {
 	return t.fetchKlines(ctx, "sh"+indexCode, beg, end, "qfq")

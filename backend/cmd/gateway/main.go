@@ -12,12 +12,18 @@ import (
 
 	"stocker/backend/internal/gateway"
 	"stocker/backend/pkg/config"
+	"stocker/backend/pkg/database"
 	"stocker/backend/pkg/logger"
 )
 
 func main() {
 	logg := logger.New("gateway")
 	cfg := config.LoadGateway()
+
+	// 须在 goroutine 启动前固定时区（桌面打包经 TZ_NAME 指定北京时间；未设置则沿用系统时区）
+	if err := config.ApplyTimezone(); err != nil {
+		log.Fatalf("apply timezone: %v", err)
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -27,9 +33,18 @@ func main() {
 		log.Fatalf("dial internal services: %v", err)
 	}
 
+	// 账号体系：网关为用户域的属主，直连 PostgreSQL（users 表读写归网关）
+	db, err := database.Open(ctx, logg, cfg.DatabaseURL)
+	if err != nil {
+		log.Fatalf("open database: %v", err)
+	}
+	if err := database.Migrate(ctx, logg, db); err != nil {
+		log.Fatalf("run migrations: %v", err)
+	}
+
 	srv := &http.Server{
 		Addr:    cfg.HTTPAddr,
-		Handler: gateway.NewRouter(logg, clients, cfg.CORSOrigins, cfg.StaticDir, cfg.AdminToken),
+		Handler: gateway.NewRouter(logg, clients, db, cfg.CORSOrigins, cfg.StaticDir, cfg.AdminToken, cfg.AuthSecret),
 	}
 
 	go func() {

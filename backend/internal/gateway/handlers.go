@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"net/http"
+	"sort"
 	"strconv"
 	"time"
 
@@ -22,6 +23,13 @@ func registerAPI(api *gin.RouterGroup, cl *Clients, adminToken string) {
 	api.GET("/backtest", handleBacktest(cl)) // M5 交付
 	api.POST("/portfolio/optimize", handlePortfolioOptimize(cl))
 	api.GET("/runs", handleRuns(cl))
+
+	// 社区策略：注册表、ETF 择时 / 轮动 / 配置 / 网格、涨停监测
+	api.GET("/strategies", handleStrategies(cl))
+	api.GET("/etf-strategies/:code", handleEtfStrategy(cl))
+	api.GET("/etf-strategies/:code/grid", handleGridPlan(cl))
+	api.GET("/limit-up", handleLimitUps(cl))
+	api.GET("/limit-up/backtest", handleLimitUpBacktest(cl))
 
 	admin := api.Group("/admin", adminGuard(adminToken))
 	admin.POST("/sync", handleSync(cl))
@@ -69,7 +77,9 @@ func handlePerformance(cl *Clients) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Minute)
 		defer cancel()
-		resp, err := cl.ST.GetPerformanceSummary(ctx, &stpb.GetPerformanceSummaryRequest{})
+		resp, err := cl.ST.GetPerformanceSummary(ctx, &stpb.GetPerformanceSummaryRequest{
+			StrategyCode: c.Query("strategy"), // 空 = multi_factor
+		})
 		if err != nil {
 			grpcError(c, err)
 			return
@@ -139,6 +149,13 @@ func handleBacktest(cl *Clients) gin.HandlerFunc {
 			StrategyCode: c.DefaultQuery("strategy", ""),
 		})
 		if err != nil {
+			if ctx.Err() == context.DeadlineExceeded {
+				// 机器学习策略的窗口越长越慢（训练集是回测区间内的全部周）：梯度提升树的五年窗口超过 10 分钟。
+				// 给一句看得懂的话，而不是 gRPC 的 DeadlineExceeded。
+				c.JSON(http.StatusGatewayTimeout, gin.H{"message": "回测超过 10 分钟没有跑完：机器学习策略（logreg / gbdt）的窗口越长越慢，" +
+					"请缩短区间（三年以内）或换别的策略"})
+				return
+			}
 			grpcError(c, err)
 			return
 		}
@@ -185,36 +202,49 @@ func handleRuns(cl *Clients) gin.HandlerFunc {
 		defer cancel()
 		limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
 
-		type runItem struct {
-			ID         int64  `json:"id"`
-			Kind       string `json:"kind"`
-			Status     string `json:"status"`
-			Detail     string `json:"detail"`
-			StartedAt  string `json:"started_at"`
-			FinishedAt string `json:"finished_at"`
-		}
-		var out struct {
-			Runs []runItem `json:"runs"`
-		}
+		var runs []runItem
 
 		syncRuns, err1 := cl.MD.GetSyncRuns(ctx, &mdpb.GetSyncRunsRequest{Limit: int32(limit)})
 		if err1 == nil {
 			for _, r := range syncRuns.Runs {
-				out.Runs = append(out.Runs, runItem{r.Id, r.Kind, r.Status, r.Detail, r.StartedAt, r.FinishedAt})
+				runs = append(runs, runItem{r.Id, r.Kind, r.Status, r.Detail, r.StartedAt, r.FinishedAt})
 			}
 		}
 		stRuns, err2 := cl.ST.GetStrategyRuns(ctx, &stpb.GetStrategyRunsRequest{Limit: int32(limit)})
 		if err2 == nil {
 			for _, r := range stRuns.Runs {
-				out.Runs = append(out.Runs, runItem{r.Id, "strategy:" + r.StrategyCode + ":" + r.Week, r.Status, r.Detail, r.StartedAt, r.FinishedAt})
+				runs = append(runs, runItem{r.Id, "strategy:" + r.StrategyCode + ":" + r.Week, r.Status, r.Detail, r.StartedAt, r.FinishedAt})
 			}
 		}
 		if err1 != nil && err2 != nil {
 			grpcError(c, err1)
 			return
 		}
-		c.JSON(http.StatusOK, out)
+		c.JSON(http.StatusOK, struct {
+			Runs []runItem `json:"runs"`
+		}{newestRuns(runs, limit)})
 	}
+}
+
+// runItem 运行状态页里的一条记录：数据同步任务或策略运行。
+type runItem struct {
+	ID         int64  `json:"id"`
+	Kind       string `json:"kind"`
+	Status     string `json:"status"`
+	Detail     string `json:"detail"`
+	StartedAt  string `json:"started_at"`
+	FinishedAt string `json:"finished_at"`
+}
+
+// newestRuns 把两类记录混在一起按开始时间倒序，只留最近的 limit 条。
+// 两边各自取最近的 limit 条，以前直接前后拼接：页面上前面一大段都是同步任务、策略运行全排在后面，看不到"最近发生了什么"。
+// 开始时间两边都是 "2006-01-02 15:04:05" 的本地时间，直接比字符串就是比时间。
+func newestRuns(runs []runItem, limit int) []runItem {
+	sort.SliceStable(runs, func(i, j int) bool { return runs[i].StartedAt > runs[j].StartedAt })
+	if limit > 0 && len(runs) > limit {
+		runs = runs[:limit]
+	}
+	return runs
 }
 
 // handleSync 触发数据同步：kind = stock_list|indexes|incremental|backfill|financials
@@ -243,6 +273,15 @@ func handleSync(cl *Clients) gin.HandlerFunc {
 			resp, err = cl.MD.SyncFinancials(ctx, &mdpb.SyncFinancialsRequest{})
 		case "", "incremental":
 			resp, err = cl.MD.SyncDailyBars(ctx, &mdpb.SyncDailyBarsRequest{Mode: mdpb.SyncDailyBarsRequest_MODE_INCREMENTAL})
+		case "etf":
+			resp, err = cl.MD.SyncEtfBars(ctx, &mdpb.SyncEtfBarsRequest{})
+		case "bydate": // 按日补全市场行情并重算复权因子；可带 beg / end
+			resp, err = cl.MD.SyncBarsByDate(ctx, &mdpb.SyncBarsByDateRequest{Beg: c.Query("beg"), End: c.Query("end")})
+		case "basics": // 每日指标：只保证最新交易日的截面（已有、或当天数据未发布则不调用）
+			resp, err = cl.MD.SyncBasics(ctx, &mdpb.SyncBasicsRequest{})
+		case "basics_backfill": // 每日指标历史补数：count 为本次最多调用次数（接口限 1 次/小时、5 次/天，通常只能补 1 个）
+			n, _ := strconv.Atoi(c.DefaultQuery("count", "5"))
+			resp, err = cl.MD.SyncBasics(ctx, &mdpb.SyncBasicsRequest{MaxDates: int32(n), Beg: c.Query("beg")})
 		default:
 			c.JSON(http.StatusBadRequest, gin.H{"message": "未知 kind: " + kind})
 			return
@@ -274,7 +313,7 @@ func handleRunStrategy(cl *Clients) gin.HandlerFunc {
 			return
 		}
 		c.JSON(http.StatusOK, gin.H{
-			"run_id": resp.RunId, "week": resp.Week, "recommended": resp.Recommended,
+			"run_id": resp.RunId, "week": resp.Week, "recommended": resp.Recommended, "message": resp.Message,
 		})
 	}
 }
@@ -294,4 +333,83 @@ func handleTrack(cl *Clients) gin.HandlerFunc {
 
 func grpcError(c *gin.Context, err error) {
 	c.JSON(http.StatusBadGateway, gin.H{"message": err.Error()})
+}
+
+// ---- 社区策略 ----
+
+func handleStrategies(cl *Clients) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Minute)
+		defer cancel()
+		resp, err := cl.ST.ListStrategies(ctx, &stpb.ListStrategiesRequest{})
+		if err != nil {
+			grpcError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, resp)
+	}
+}
+
+func handleEtfStrategy(cl *Clients) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Minute)
+		defer cancel()
+		resp, err := cl.ST.GetEtfStrategy(ctx, &stpb.GetEtfStrategyRequest{
+			Code:      c.Param("code"),
+			StartDate: c.Query("start_date"),
+			EndDate:   c.Query("end_date"),
+		})
+		if err != nil {
+			grpcError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, resp)
+	}
+}
+
+func handleGridPlan(cl *Clients) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		ctx, cancel := context.WithTimeout(c.Request.Context(), time.Minute)
+		defer cancel()
+		budget, _ := strconv.ParseFloat(c.DefaultQuery("budget", "0"), 64)
+		days, _ := strconv.Atoi(c.DefaultQuery("anchor_days", "0"))
+		resp, err := cl.ST.GetGridPlan(ctx, &stpb.GetGridPlanRequest{
+			Code: c.Param("code"), Budget: budget, AnchorDays: int32(days),
+		})
+		if err != nil {
+			grpcError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, resp)
+	}
+}
+
+func handleLimitUps(cl *Clients) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		ctx, cancel := context.WithTimeout(c.Request.Context(), time.Minute)
+		defer cancel()
+		resp, err := cl.ST.GetLimitUps(ctx, &stpb.GetLimitUpsRequest{Date: c.Query("date")})
+		if err != nil {
+			grpcError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, resp)
+	}
+}
+
+func handleLimitUpBacktest(cl *Clients) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Minute)
+		defer cancel()
+		resp, err := cl.ST.RunLimitUpBacktest(ctx, &stpb.RunLimitUpBacktestRequest{
+			Variant:   c.DefaultQuery("variant", "first"),
+			StartDate: c.Query("start_date"),
+			EndDate:   c.Query("end_date"),
+		})
+		if err != nil {
+			grpcError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, resp)
+	}
 }

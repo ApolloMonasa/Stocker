@@ -3,6 +3,7 @@ package strategy
 import (
 	"math"
 	"testing"
+	"time"
 
 	"stocker/backend/pkg/config"
 	"stocker/backend/pkg/database"
@@ -99,7 +100,11 @@ func TestScoreMultiFactorSelection(t *testing.T) {
 
 	// 构造 6 只股票、两个行业（每个 3 只，满足行业内分位的最小样本）
 	mk := func(code, name, ind string, closes []float64) *StockSeries {
-		ss := &StockSeries{Dates: make([]string, len(closes)), Closes: append([]float64{}, closes...),
+		dates := make([]string, len(closes)) // 最后一天 = 打分日
+		for i := range dates {
+			dates[i] = time.Date(2025, 12, 31-(len(dates)-1-i), 0, 0, 0, 0, time.Local).Format("2006-01-02")
+		}
+		ss := &StockSeries{Dates: dates, Closes: append([]float64{}, closes...),
 			Amount: make([]float64, len(closes))}
 		ss.Stock = database.Stock{Code: code, Name: name, Industry: ind, Exchange: "SH", ListDate: "2010-01-01"}
 		return ss
@@ -164,7 +169,11 @@ func TestPassPoolFilter(t *testing.T) {
 			closes[i] = 10
 			amounts[i] = 100
 		}
-		return &StockSeries{Closes: closes, Amount: amounts, Dates: make([]string, 130)}
+		dates := make([]string, 130)
+		for i := range dates {
+			dates[i] = time.Date(2025, 12, 31-(len(dates)-1-i), 0, 0, 0, 0, time.Local).Format("2006-01-02")
+		}
+		return &StockSeries{Closes: closes, Amount: amounts, Dates: dates}
 	}
 
 	ss := base()
@@ -212,5 +221,23 @@ func TestPassPoolFilter(t *testing.T) {
 	ss.Stock = database.Stock{Code: "600005", Exchange: "SH", ListDate: "2010-01-01"}
 	if s.passPoolFilter(ss, "2025-12-31") {
 		t.Fatal("insufficient history should fail")
+	}
+
+	// 退市整理期的股票：标志位没打上，名字里带"退"也要剔除
+	for _, name := range []string{"国华退", "退市国化"} {
+		ss = base()
+		ss.Stock = database.Stock{Code: "600006", Exchange: "SH", ListDate: "2010-01-01", Name: name}
+		if s.passPoolFilter(ss, "2025-12-31") {
+			t.Fatalf("%s 在退市整理期，不应进股票池", name)
+		}
+	}
+
+	// 决策日当天没有行情（停牌、已退市）：序列停在几个月前，"最后 20 根 K 线"还是那时的，不能留在池子里
+	ss = base()
+	ss.Dates = ss.Dates[:100] // 最后一天是 2025-10-22
+	ss.Closes, ss.Amount = ss.Closes[:100], ss.Amount[:100]
+	ss.Stock = database.Stock{Code: "600007", Exchange: "SH", ListDate: "2010-01-01"}
+	if s.passPoolFilter(ss, "2025-12-31") {
+		t.Fatal("决策日当天没有行情的股票不应进股票池")
 	}
 }

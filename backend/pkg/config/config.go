@@ -5,8 +5,11 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/joho/godotenv"
+
+	"stocker/backend/pkg/quota"
 )
 
 func loadDotenv() {
@@ -71,14 +74,31 @@ type Common struct {
 	DatabaseURL    string
 	MarketDataAddr string
 	StrategyAddr   string
+
+	// 每日指标接口（Tushare daily_basic）的调用限制，免费档为每天 5 次（滚动 24 小时）、每小时 1 次。
+	// market-data 据此记账放行，strategy 据此在页面上展示进度。
+	BasicsMaxPerDay      int
+	BasicsMinIntervalMin int
+
+	// 是否配置了 TUSHARE_TOKEN（只看有没有、不读值——token 本身只有 market-data 用，判定口径与它一致）。
+	// strategy 据此区分"没配 token"与"配了 token、还在等接口额度"两种提示。
+	BasicsEnabled bool
 }
 
 func commonFromEnv() Common {
 	return Common{
-		DatabaseURL:    getenv("DATABASE_URL", "postgres://stocker:stocker@localhost:5432/stocker?sslmode=disable"),
-		MarketDataAddr: getenv("MARKET_DATA_GRPC_ADDR", "localhost:9091"),
-		StrategyAddr:   getenv("STRATEGY_GRPC_ADDR", "localhost:9092"),
+		DatabaseURL:          getenv("DATABASE_URL", "postgres://stocker:stocker@localhost:5432/stocker?sslmode=disable"),
+		MarketDataAddr:       getenv("MARKET_DATA_GRPC_ADDR", "localhost:9091"),
+		StrategyAddr:         getenv("STRATEGY_GRPC_ADDR", "localhost:9092"),
+		BasicsMaxPerDay:      getenvInt("BASICS_MAX_PER_DAY", 5),
+		BasicsMinIntervalMin: getenvInt("BASICS_MIN_INTERVAL_MIN", 61),
+		BasicsEnabled:        getenv("TUSHARE_TOKEN", "") != "",
 	}
+}
+
+// BasicsQuota 每日指标接口的调用限制（非法取值回落到免费档默认）。
+func (c Common) BasicsQuota() quota.Limits {
+	return quota.Limits{MaxPerDay: c.BasicsMaxPerDay, MinInterval: time.Duration(c.BasicsMinIntervalMin) * time.Minute}.Normalized()
 }
 
 // Gateway 是 gateway 服务配置。
@@ -88,6 +108,7 @@ type Gateway struct {
 	CORSOrigins []string
 	StaticDir   string // 前端静态文件目录（生产模式托管；空 = 关闭）
 	AdminToken  string // /admin 接口令牌（空 = 不鉴权，仅建议本地开发留空；公网部署务必设置）
+	AuthSecret  string // 登录 token 的 HMAC 签名密钥（公网部署务必设置为强随机值）
 }
 
 func LoadGateway() Gateway {
@@ -97,37 +118,52 @@ func LoadGateway() Gateway {
 		CORSOrigins: getenvSlice("CORS_ORIGINS", []string{"http://localhost:5173"}),
 		StaticDir:   getenv("GATEWAY_STATIC_DIR", ""),
 		AdminToken:  getenv("ADMIN_TOKEN", ""),
+		AuthSecret:  getenv("AUTH_SECRET", "stocker-dev-secret-change-me"),
 	}
 }
 
 // MarketData 是 market-data 服务配置。
 type MarketData struct {
 	Common
-	GRPCAddr      string
-	RateLimitRPS  float64 // 对外部行情接口的每秒请求数上限
-	SyncBatchSize int     // 回填时每批股票数
-	HistoryYears  int     // 冷启动回填年数
-	IncludeSTAR   bool    // 科创板
-	IncludeBSE    bool    // 北交所
-	DailySyncCron string  // 交易日增量同步
-	BarsSource    string  // K线数据源：eastmoney（默认）| tencent | sina | auto
-	TushareToken  string  // Tushare Pro token（官方接口，免 IP 封锁）
-	TushareQPS    float64 // Tushare 专属限速（免费档 50 次/分钟 ≈ 0.8）
+	GRPCAddr       string
+	RateLimitRPS   float64 // 对外部行情接口的每秒请求数上限
+	SyncBatchSize  int     // 回填时每批股票数
+	HistoryYears   int     // 冷启动回填年数
+	IncludeSTAR    bool    // 科创板
+	IncludeBSE     bool    // 北交所
+	DailySyncCron  string  // 交易日增量同步
+	BasicsSyncCron string  // 每日指标（股息率 / 市值）的滴灌任务；5 字段 cron（分 时 日 月 周）
+	BarsSource     string  // K线数据源：eastmoney（默认）| tencent | sina | auto
+	TushareToken   string  // Tushare Pro token（官方接口，免 IP 封锁）
+	TushareQPS     float64 // Tushare 专属限速（免费档 50 次/分钟 ≈ 0.8）
+	// FinancialPeriods 每只股票抓多少期（季度）财务指标。五年行情 + TTM 要用到决策日前 4 期，所以要 28 期左右；
+	// 以前固定 12 期，基本面类策略只能回测近三年。每只股票仍是一次调用，多抓几期不多花额度。
+	FinancialPeriods int
+	// FinancialSyncCron 财务指标的刷新检查（5 字段 cron）：上一次成功同步距今超过 FinancialSyncDays 天才真正抓取，
+	// 所以只是检查的话不产生任何调用。财务没有别的定时任务，财报季过后全靠它刷新。
+	FinancialSyncCron string
+	FinancialSyncDays int
 }
 
 func LoadMarketData() MarketData {
 	return MarketData{
-		Common:        commonFromEnv(),
-		GRPCAddr:      getenv("MARKET_DATA_GRPC_ADDR", ":9091"),
-		RateLimitRPS:  getenvFloat("RATE_LIMIT_RPS", 4),
-		SyncBatchSize: getenvInt("SYNC_BATCH_SIZE", 50),
-		HistoryYears:  getenvInt("HISTORY_YEARS", 5),
-		IncludeSTAR:   getenvBool("INCLUDE_STAR", false),
-		IncludeBSE:    getenvBool("INCLUDE_BSE", false),
-		DailySyncCron: getenv("DAILY_SYNC_CRON", "0 17 * * 1-5"),
-		BarsSource:    getenv("BARS_SOURCE", "eastmoney"),
-		TushareToken:  getenv("TUSHARE_TOKEN", ""),
-		TushareQPS:    getenvFloat("TUSHARE_QPS", 0.8),
+		Common:         commonFromEnv(),
+		GRPCAddr:       getenv("MARKET_DATA_GRPC_ADDR", ":9091"),
+		RateLimitRPS:   getenvFloat("RATE_LIMIT_RPS", 4),
+		SyncBatchSize:  getenvInt("SYNC_BATCH_SIZE", 50),
+		HistoryYears:   getenvInt("HISTORY_YEARS", 5),
+		IncludeSTAR:    getenvBool("INCLUDE_STAR", false),
+		IncludeBSE:     getenvBool("INCLUDE_BSE", false),
+		DailySyncCron:  getenv("DAILY_SYNC_CRON", "0 17 * * 1-5"),
+		BasicsSyncCron: getenv("BASICS_SYNC_CRON", "20,50 9-23 * * *"),
+		BarsSource:     getenv("BARS_SOURCE", "eastmoney"),
+		TushareToken:   getenv("TUSHARE_TOKEN", ""),
+		TushareQPS:     getenvFloat("TUSHARE_QPS", 0.8),
+
+		FinancialPeriods: getenvInt("FINANCIAL_PERIODS", 28),
+
+		FinancialSyncCron: getenv("FINANCIAL_SYNC_CRON", "30 10,15,21 * * *"),
+		FinancialSyncDays: getenvInt("FINANCIAL_SYNC_DAYS", 30),
 	}
 }
 
@@ -149,9 +185,11 @@ type Strategy struct {
 
 func LoadStrategy() Strategy {
 	return Strategy{
-		Common:       commonFromEnv(),
-		GRPCAddr:     getenv("STRATEGY_GRPC_ADDR", ":9092"),
-		RunCron:      getenv("STRATEGY_RUN_CRON", "0 18 * * 5"),
+		Common:   commonFromEnv(),
+		GRPCAddr: getenv("STRATEGY_GRPC_ADDR", ":9092"),
+		// 每个交易日 18:00 触发，由策略服务判断当天是否为周末 / 月末（月度策略的决策日不一定是周五）。
+		// 20:00、22:00 再各试一次：行情同步在 18:00 前没完成的话，当天的决策日推荐当晚还能补上（同一周只生成一次，重复触发是空操作）
+		RunCron:      getenv("STRATEGY_RUN_CRON", "0 18,20,22 * * 1-5"),
 		TrackCron:    getenv("TRACK_CRON", "0 18 * * 1-5"),
 		IncludeSTAR:  getenvBool("INCLUDE_STAR", false),
 		IncludeBSE:   getenvBool("INCLUDE_BSE", false),

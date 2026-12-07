@@ -11,6 +11,7 @@ package adapter
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math/rand"
 	"sync"
@@ -42,6 +43,10 @@ type KlineRow struct {
 	Low    float64
 	Volume int64   // 股（接口单位为手，已 ×100）
 	Amount float64 // 元
+
+	PreClose float64 // 昨收（除权后口径；仅 Tushare 提供，其余源为 0）
+
+	Code string // 证券代码（6 位）；仅按日全市场接口 DailyByDate 填充，逐股接口留空
 }
 
 // FinRow 财务指标（按报告期）。AnnounceDate 为公告日，因子按此对齐。
@@ -70,9 +75,9 @@ type Quote struct {
 	Time      string  // 2026-09-17 15:34:58
 }
 
-// MarketOf 由代码推导市场号（secid 用：6 开头为沪）。
+// MarketOf 由代码推导市场号（secid 用：5、6 开头为沪——沪市股票 6 开头，沪市基金 / ETF 5 开头）。
 func MarketOf(code string) int {
-	if len(code) == 6 && code[0] == '6' {
+	if len(code) == 6 && (code[0] == '6' || code[0] == '5') {
 		return 1
 	}
 	return 0
@@ -86,6 +91,11 @@ type Source interface {
 	// 后复权历史的稳定性是复权因子方案的根基（docs/data-conventions.md 第 1 节）。
 	StockHfqCloses(ctx context.Context, market int, code, beg, end string) (map[string]float64, error)
 	IndexKlines(ctx context.Context, indexCode, beg, end string) ([]KlineRow, error)
+	// EtfKlines 场内基金日线（不复权）。
+	EtfKlines(ctx context.Context, market int, code, beg, end string) ([]KlineRow, error)
+	// EtfAdjCloses 场内基金的**前复权**收盘价 map[date]close：复权因子 = 它 ÷ 不复权收盘，
+	// 用来补平份额拆分、分红在不复权价上留下的缺口。必须是前复权（乘法口径、以最新价为基准），原因见实现。
+	EtfAdjCloses(ctx context.Context, market int, code, beg, end string) (map[string]float64, error)
 	Financials(ctx context.Context, code string, limit int) ([]FinRow, error)
 }
 
@@ -103,6 +113,47 @@ type AdjFactorSource interface {
 // AdjFactorByDateSource 按交易日拉全市场当日因子的能力（免费档批量的唯一可行路径）。
 type AdjFactorByDateSource interface {
 	AdjFactorsByDate(ctx context.Context, date string) (map[string]float64, error)
+}
+
+// DailyByDateSource 按交易日一次拉取全市场不复权日线（含昨收）的能力（Tushare 独有）。
+// 昨收是除权后口径：相邻两日的 close(prev)/pre_close(cur) 即真实收益，复权因子据此链式推导。
+type DailyByDateSource interface {
+	DailyByDate(ctx context.Context, date string) ([]KlineRow, error)
+}
+
+// BasicRow 每日指标（估值 / 股息率 / 市值 / 换手），按交易日的全市场截面。
+type BasicRow struct {
+	Code         string
+	Close        float64
+	PETtm        float64 // 市盈率 TTM
+	PB           float64 // 市净率
+	DVRatio      float64 // 股息率（%，近 12 个月宣告分红口径）
+	DVTtm        float64 // 股息率 TTM（%）
+	TotalShare   float64 // 总股本（股）
+	FloatShare   float64 // 流通股本（股）
+	TotalMV      float64 // 总市值（元）
+	CircMV       float64 // 流通市值（元）
+	TurnoverRate float64 // 换手率（%）
+}
+
+// CalendarDay 交易日历里的一天。
+type CalendarDay struct {
+	Date string // YYYY-MM-DD
+	Open bool
+}
+
+// TradeCalendarSource 交易日历（含未来的开休市安排）。Tushare 独有（trade_cal）。
+// 指数日线只能给出"到目前为止哪些天开过市"，"本周 / 本月之后还有没有交易日"要靠未来的安排：
+// 周度策略在其所在周的最后一个交易日生成、月度策略在每月最后一个交易日生成，判断都离不开它。
+type TradeCalendarSource interface {
+	TradeCalendar(ctx context.Context, beg, end string) ([]CalendarDay, error)
+}
+
+// BasicsByDateSource 按交易日拉取全市场每日指标的能力（Tushare 独有）。
+// BasicsByDate 只发起一次 HTTP 调用、返回 offset 起的至多 limit 行——该接口有调用额度，
+// 翻页与记账都由调用方掌握。
+type BasicsByDateSource interface {
+	BasicsByDate(ctx context.Context, date string, offset, limit int) ([]BasicRow, error)
 }
 
 // ---- 多源组合与故障转移 ----
@@ -123,14 +174,17 @@ type (
 	hfqProvider interface {
 		StockHfqCloses(ctx context.Context, market int, code, beg, end string) (map[string]float64, error)
 	}
+	calendarProvider interface {
+		TradeCalendar(ctx context.Context, beg, end string) ([]CalendarDay, error)
+	}
+	qfqProvider interface {
+		StockQfqCloses(ctx context.Context, market int, code, beg, end string) (map[string]float64, error)
+	}
 	indexProvider interface {
 		IndexKlines(ctx context.Context, indexCode, beg, end string) ([]KlineRow, error)
 	}
 	finProvider interface {
 		Financials(ctx context.Context, code string, limit int) ([]FinRow, error)
-	}
-	realtimeProvider interface {
-		RealtimeQuotes(ctx context.Context, marketOf func(code string) int, codes []string) (map[string]Quote, error)
 	}
 )
 
@@ -182,6 +236,48 @@ var _ Source = (*Composite)(nil)
 var _ RealtimeSource = (*Composite)(nil)
 var _ AdjFactorSource = (*Composite)(nil)
 var _ AdjFactorByDateSource = (*Composite)(nil)
+var _ DailyByDateSource = (*Composite)(nil)
+var _ BasicsByDateSource = (*Composite)(nil)
+var _ TradeCalendarSource = (*Composite)(nil)
+
+// TradeCalendar 交易日历。只有 Tushare 提供（其它源没有未来的开休市安排）；没配 token 时报错，
+// 调用方据此跳过日历延伸。
+func (c *Composite) TradeCalendar(ctx context.Context, beg, end string) ([]CalendarDay, error) {
+	chain := []*srcEntry{}
+	if c.ts != nil {
+		chain = append(chain, &srcEntry{name: "tushare", impl: c.ts})
+	}
+	return tryChain(chain, func(impl any) ([]CalendarDay, bool, error) {
+		p, ok := impl.(calendarProvider)
+		if !ok {
+			return nil, false, nil
+		}
+		v, err := p.TradeCalendar(ctx, beg, end)
+		return v, true, err
+	})
+}
+
+// EtfAdjCloses 场内基金的前复权收盘价。复权因子 = 前复权收盘 ÷ 不复权收盘。
+//
+// 为什么是前复权而不是后复权（个股用的是后复权）：
+//   - 腾讯给 ETF 的后复权带加性分量（像把累计现金分红直接加回价格），不是乘法复权——酒ETF 2024 年 9 月底
+//     连续涨停时它每天只涨 6% 左右，而原始价与前复权都是 10%。"后复权 ÷ 不复权"因此逐日漂移，不能当因子用；
+//   - 前复权是乘法口径，而且以最新价格为基准：各家、各次取数的结果一致，换数据源也不会把因子拼坏。
+//
+// 前复权每次公司行为后整体重定基准，所以**一旦发生拆分 / 分红，这只 ETF 的全部历史因子都要重算**——
+// 同步任务对比重叠窗口里的因子，对不上就整段重算（syncEtfFactors）。腾讯在前（实测数据完整），
+// 东财兜底；不走 Tushare：基金的复权因子是另一个接口，免费档没有权限，adj_factor 还按小时限次。
+func (c *Composite) EtfAdjCloses(ctx context.Context, market int, code, beg, end string) (map[string]float64, error) {
+	chain := []*srcEntry{{name: "tencent", impl: c.tx}, {name: "eastmoney", impl: c.em}}
+	return tryChain(chain, func(impl any) (map[string]float64, bool, error) {
+		p, ok := impl.(qfqProvider)
+		if !ok {
+			return nil, false, nil
+		}
+		v, err := p.StockQfqCloses(ctx, market, code, beg, end)
+		return v, true, err
+	})
+}
 
 // NewSource 构造组合源。barsSource:
 //
@@ -250,17 +346,16 @@ func NewSource(log *slog.Logger, qps float64, barsSource, tushareToken string, t
 	return c
 }
 
-var (
-	errAllCooling = errors.New("所有数据源均处于冷却期（疑似全被限流），稍后重试")
-	errNoSource   = errors.New("无可用数据源实现该能力")
-)
+var errAllCooling = errors.New("所有数据源均处于冷却期（疑似全被限流），稍后重试")
 
 // tryChain 逐源尝试：跳过冷却中/无该能力的源；成功即返回；
 // 解析错误同样触发转移——数据源改版时自动切换到下一家。
 // call 返回 supported=false 表示该源不实现此能力。
+// 全部失败时把每个源的失败原因连同来源名一起返回（用换行分隔）：
+// 同一条链上前后几家各有各的原因（例如 Tushare 超频、东财断连），只留最后一个就看不出全貌。
 func tryChain[T any](chain []*srcEntry, call func(impl any) (v T, supported bool, err error)) (T, error) {
 	var zero T
-	var lastErr error
+	var errs []error
 	for _, e := range chain {
 		if !e.available() {
 			continue
@@ -274,12 +369,12 @@ func tryChain[T any](chain []*srcEntry, call func(impl any) (v T, supported bool
 			return v, nil
 		}
 		e.recordFail()
-		lastErr = err
+		errs = append(errs, fmt.Errorf("%s: %w", e.name, err))
 	}
-	if lastErr == nil {
-		lastErr = errAllCooling
+	if len(errs) == 0 {
+		return zero, errAllCooling
 	}
-	return zero, lastErr
+	return zero, errors.Join(errs...)
 }
 
 func (c *Composite) ListStocks(ctx context.Context) ([]StockInfo, error) {
@@ -296,6 +391,25 @@ func (c *Composite) ListStocks(ctx context.Context) ([]StockInfo, error) {
 
 func (c *Composite) StockKlines(ctx context.Context, market int, code, beg, end string) ([]KlineRow, error) {
 	return tryChain(c.rawChain, func(impl any) ([]KlineRow, bool, error) {
+		p, ok := impl.(klinesProvider)
+		if !ok {
+			return nil, false, nil
+		}
+		v, err := p.StockKlines(ctx, market, code, beg, end)
+		return v, true, err
+	})
+}
+
+// EtfKlines 场内基金日线：腾讯优先（实测稳定支持 ETF），东财 / 新浪兜底。
+// Tushare 不入链——它的 ETF 行情属于 fund_daily，免费档无权限，走 daily 会被当成深市代码。
+func (c *Composite) EtfKlines(ctx context.Context, market int, code, beg, end string) ([]KlineRow, error) {
+	chain := make([]*srcEntry, 0, len(c.rawChain))
+	for _, e := range c.rawChain {
+		if e.name != "tushare" {
+			chain = append(chain, e)
+		}
+	}
+	return tryChain(chain, func(impl any) ([]KlineRow, bool, error) {
 		p, ok := impl.(klinesProvider)
 		if !ok {
 			return nil, false, nil
@@ -356,6 +470,22 @@ func (c *Composite) AdjFactors(ctx context.Context, market int, code, beg, end s
 		v, err := p.AdjFactors(ctx, market, code, beg, end)
 		return v, true, err
 	})
+}
+
+// DailyByDate 按交易日拉取全市场日线（Tushare 独有；未配置 token 返回错误）。
+func (c *Composite) DailyByDate(ctx context.Context, date string) ([]KlineRow, error) {
+	if c.ts == nil {
+		return nil, errors.New("tushare 未配置（TUSHARE_TOKEN 为空）")
+	}
+	return c.ts.DailyByDate(ctx, date)
+}
+
+// BasicsByDate 按交易日拉取全市场每日指标（Tushare 独有；未配置 token 返回错误）。
+func (c *Composite) BasicsByDate(ctx context.Context, date string, offset, limit int) ([]BasicRow, error) {
+	if c.ts == nil {
+		return nil, errors.New("tushare 未配置（TUSHARE_TOKEN 为空）")
+	}
+	return c.ts.BasicsByDate(ctx, date, offset, limit)
 }
 
 // RealtimeQuotes 实时行情（新浪）。

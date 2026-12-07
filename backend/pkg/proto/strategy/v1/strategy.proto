@@ -24,6 +24,18 @@ service StrategyService {
   rpc OptimizePortfolio(OptimizePortfolioRequest) returns (OptimizePortfolioResponse);
 
   rpc GetStrategyRuns(GetStrategyRunsRequest) returns (GetStrategyRunsResponse);
+
+  // ---- 社区策略 ----
+  // 策略注册表：选股类、ETF 类、事件类的元数据与当前状态
+  rpc ListStrategies(ListStrategiesRequest) returns (ListStrategiesResponse);
+  // ETF 策略详情：当前目标、区间回测、目标变化记录（网格策略附带网格计划）
+  rpc GetEtfStrategy(GetEtfStrategyRequest) returns (GetEtfStrategyResponse);
+  // 网格计划：按预算换算的各档挂单参考
+  rpc GetGridPlan(GetGridPlanRequest) returns (GetGridPlanResponse);
+  // 涨停监测：某日收盘封板名单
+  rpc GetLimitUps(GetLimitUpsRequest) returns (GetLimitUpsResponse);
+  // 打板「次日开盘买」可执行口径回测
+  rpc RunLimitUpBacktest(RunLimitUpBacktestRequest) returns (RunLimitUpBacktestResponse);
 }
 
 message HealthCheckRequest {}
@@ -41,6 +53,7 @@ message RunStrategyResponse {
   int64 run_id = 1;
   string week = 2; // 如 2026-W38
   int32 recommended = 3; // 本期推荐数量
+  string message = 4; // 幂等命中或月度策略未到调仓日时的说明（可空）
 }
 
 message GetRecommendationsRequest {
@@ -81,7 +94,9 @@ message WeekPerformance {
   double win_rate_month = 7;
 }
 
-message GetPerformanceSummaryRequest {}
+message GetPerformanceSummaryRequest {
+  string strategy_code = 1; // 空 = multi_factor
+}
 
 message GetPerformanceSummaryResponse {
   repeated WeekPerformance weeks = 1; // 按周倒序
@@ -119,6 +134,21 @@ message RunBacktestResponse {
   double win_rate = 7; // 周度胜率 0~1
   double benchmark_return = 8; // 百分数
   double sharpe = 9; // 年化夏普（周收益年化）
+  // 「每 N 个交易日检查一次」的 ETF 策略：检查日整体平移 0 ~ N-1 个交易日时各自的区间收益（百分数）。
+  // 第 1 个是本系统检查日历的结果（与 total_return 相同）；其余说明结果对检查日的起点有多敏感。
+  // 只在回测成功且 N > 1 时返回。
+  repeated double phase_returns = 10;
+  // 「换一批股票」的对照（仅选股类策略）：每个决策日从进入排序的全部候选里等概率随机抽取与实际持仓同样只数，
+  // 重复 30 次的区间收益（百分数，升序）。只筛不排的策略（满足条件的有几百只、只买 10 只）单次回测的数字
+  // 主要反映挑中了哪几只；规则的结果落在这个区间里，说明换个挑法结果差不多，落在区间外才说明选股规则起了作用。
+  // 每个决策日的候选都不多于持仓数时为空。
+  repeated double random_returns = 11;
+  // 随机对照里每个决策日进入排序的候选平均数（"几百只里挑 10 只"的那个"几百"）；没有随机对照时为 0。
+  int32 random_candidates = 12;
+  // 撮合的可成交性（仅选股类策略）：调仓日开盘涨停（或停牌）买不进的笔数——这部分资金空置到下次调仓；
+  // 调仓日没能按期卖出的持仓数（停牌、开盘跌停；同一只只在第一次没卖掉时记一笔）——之后每个交易日开盘再试。
+  int32 blocked_buys = 13;
+  int32 deferred_sells = 14;
 }
 
 message OptimizePortfolioRequest {
@@ -169,4 +199,190 @@ message GetStrategyRunsRequest {
 
 message GetStrategyRunsResponse {
   repeated StrategyRun runs = 1; // 按开始时间倒序
+}
+
+// ---- 社区策略 ----
+
+message MetricDef {
+  string key = 1; // 推荐明细（factors）里的键
+  string label = 2;
+  string unit = 3; // "%" | "亿" | ""（原值）
+}
+
+message EtfHolding {
+  string code = 1;
+  string name = 2;
+  double weight = 3; // 目标权重，和为 1
+}
+
+// EtfSignal ETF 策略的目标持仓：date 为信号日（下一交易日开盘执行）。
+message EtfSignal {
+  string date = 1;
+  string kind = 2; // asset | cash | fallback | weights | grid
+  repeated EtfHolding assets = 3;
+  string note = 4; // 信号说明
+  map<string, double> metrics = 5; // 信号指标
+}
+
+message BacktestSummary {
+  bool ok = 1;
+  string message = 2;
+  string start_date = 3;
+  string end_date = 4;
+  double total_return = 5; // 百分数
+  double annual_return = 6;
+  double max_drawdown = 7; // 正数百分数
+  double win_rate = 8; // 周度胜率 0~1
+  double benchmark_return = 9;
+  double sharpe = 10;
+  repeated double phase_returns = 11; // 同 RunBacktestResponse.phase_returns
+}
+
+message StrategyInfo {
+  string code = 1;
+  string name = 2;
+  string kind = 3; // stock | etf | event
+  string category = 4;
+  string category_label = 5;
+  string description = 6;
+  string source = 7;
+  string rule = 8;
+  string risk = 9;
+  string rebalance = 10; // weekly | monthly | daily
+  bool enabled = 11;
+  bool scheduled = 12; // 是否随定时任务自动运行
+  bool needs_basics = 13; // 依赖每日指标（股息率 / 市值）
+  bool basics_ready = 14; // 所需数据是否已入库
+  string last_week = 15; // 选股类：最近一期推荐的周
+  int32 last_count = 16;
+  repeated MetricDef metrics = 17;
+  string primary = 18;
+  EtfSignal signal = 19; // ETF 类：当前目标
+  BacktestSummary backtest_year = 20; // ETF 类：近一年回测概览
+}
+
+message ListStrategiesRequest {}
+
+message ListStrategiesResponse {
+  repeated StrategyInfo strategies = 1;
+  BasicsStatus basics = 2; // 每日指标的覆盖进度，依赖它的策略据此提示
+}
+
+// BasicsStatus 每日指标（股息率 / 市值）截面补到了哪一步。
+// Tushare 对该接口限 1 次/小时、5 次/天（被拒的调用同样计数），历史决策日由系统自动逐日补齐。
+message BasicsStatus {
+  string latest = 1; // 最新一个已有完整截面的交易日（空 = 还没有任何截面）
+  int32 snapshots = 2; // 已有完整截面的日期数
+  int32 candidates = 3; // 需要补的决策日总数（每周、每月的最后一个交易日）
+  int32 have = 4; // 其中已有完整截面的个数
+  int32 recent_calls = 5; // 最近 24 小时已调用次数（含被拒的）
+  int32 max_per_day = 6; // 每天调用上限
+  string next_call_at = 7; // 下次可调用时间；空 = 现在就可以
+}
+
+message GetEtfStrategyRequest {
+  string code = 1;
+  string start_date = 2; // 空 = 近一年
+  string end_date = 3; // 空 = 至今
+}
+
+message EtfSwitch {
+  string date = 1; // 执行日
+  EtfSignal target = 2;
+}
+
+message GridLevel {
+  string side = 1; // buy | sell
+  double price = 2;
+  int64 shares = 3; // 向下取整到 100 份
+  double amount = 4;
+}
+
+message GridPlan {
+  string code = 1;
+  string name = 2;
+  string anchor_date = 3; // 起算日（建底仓的日子）
+  double anchor_price = 4;
+  double base_price = 5; // 当前档位基准价
+  double step_pct = 6; // 档位间距（小数）
+  double base_pct = 7; // 底仓比例
+  double unit_amount = 8; // 每格金额（元）
+  double position_pct = 9; // 当前仓位占净值比例
+  double nav = 10;
+  double next_buy_price = 11;
+  double next_sell_price = 12;
+  int32 buys = 13;
+  int32 sells = 14;
+  repeated GridLevel levels = 15; // 卖出档在上、买入档在下，按价格从高到低
+}
+
+message GetEtfStrategyResponse {
+  StrategyInfo strategy = 1;
+  EtfSignal signal = 2; // 当前目标
+  RunBacktestResponse backtest = 3;
+  repeated EtfSwitch switches = 4; // 目标持仓变化记录（最近 60 次）
+  GridPlan grid_plan = 5; // 仅网格策略
+}
+
+message GetGridPlanRequest {
+  string code = 1;
+  double budget = 2; // 总预算（元），0 = 默认 10 万
+  int32 anchor_days = 3; // 回放的交易日数，0 = 默认 120
+}
+
+message GetGridPlanResponse {
+  GridPlan plan = 1;
+}
+
+message LimitUpItem {
+  string code = 1;
+  string name = 2;
+  string industry = 3;
+  double close = 4;
+  double prev_close = 5;
+  double pct_chg = 6; // 当日涨幅 %
+  double limit_pct = 7; // 涨跌幅限制 %
+  int32 streak = 8; // 连板数（含当日）
+  string kind = 9; // yizi 一字板 | t T字板 | normal 普通板
+  double amount = 10; // 成交额（元）
+}
+
+message LimitUpVariant {
+  string code = 1;
+  string name = 2;
+  string rule = 3;
+}
+
+message GetLimitUpsRequest {
+  string date = 1; // 空 = 库里最新的交易日
+}
+
+message GetLimitUpsResponse {
+  string date = 1;
+  repeated LimitUpItem items = 2; // 按连板数、成交额倒序
+  repeated LimitUpVariant variants = 3;
+}
+
+message RunLimitUpBacktestRequest {
+  string variant = 1; // all | first | first_main | relay | first_lowgap | first_highgap
+  string start_date = 2; // 空 = 近一年
+  string end_date = 3;
+}
+
+message RunLimitUpBacktestResponse {
+  bool ok = 1;
+  string message = 2;
+  string variant = 3;
+  repeated EquityPoint equity_curve = 4; // 按买入日
+  int32 trades = 5;
+  int32 days = 6; // 有成交的买入日数
+  double avg_ret = 7; // 单笔毛收益均值 %
+  double win_rate = 8; // 单笔胜率 0~1
+  double total_return = 9;
+  double annual_return = 10;
+  double max_drawdown = 11;
+  double benchmark_return = 12;
+  double sharpe = 13;
+  int32 skipped_buy = 14; // 次日一字涨停开盘买不进
+  int32 skipped_sell = 15; // 跌停开盘卖不出、改按收盘价卖
 }

@@ -23,6 +23,17 @@ type Server struct {
 	Log *slog.Logger
 	DB  *gorm.DB
 	Cfg config.Strategy
+
+	// Now 当前时间（nil = time.Now）。连库测试拨快它来重现"今天是交易日、行情还没到"这样的时刻。
+	Now func() time.Time
+}
+
+// now 当前时间（见 Server.Now）。
+func (s *Server) now() time.Time {
+	if s.Now != nil {
+		return s.Now()
+	}
+	return time.Now()
 }
 
 func New(log *slog.Logger, db *gorm.DB, cfg config.Strategy) *Server {
@@ -46,6 +57,7 @@ func (s *Server) RunStrategy(ctx context.Context, req *pb.RunStrategyRequest) (*
 		RunId:       res.RunID,
 		Week:        res.Week,
 		Recommended: int32(res.Recommended),
+		Message:     res.Skipped + res.Note, // 两者不会同时有值：Skipped 是没跑，Note 是跑了但有提醒
 	}, nil
 }
 
@@ -169,14 +181,8 @@ func fmtLocal(t time.Time) string {
 	return t.In(time.Local).Format("2006-01-02 15:04:05")
 }
 
-// ---- M4/M5 交付 ----
-
-func todoLater(name string) error {
-	return status.Errorf(codes.Unimplemented, "%s 将在 M4/M5 实现", name)
-}
-
-func (s *Server) GetPerformanceSummary(ctx context.Context, _ *pb.GetPerformanceSummaryRequest) (*pb.GetPerformanceSummaryResponse, error) {
-	sum, err := s.GetPerformanceSummaryNow(ctx)
+func (s *Server) GetPerformanceSummary(ctx context.Context, req *pb.GetPerformanceSummaryRequest) (*pb.GetPerformanceSummaryResponse, error) {
+	sum, err := s.GetPerformanceSummaryNow(ctx, req.GetStrategyCode())
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "%v", err)
 	}
@@ -222,20 +228,43 @@ func (s *Server) RunBacktest(ctx context.Context, req *pb.RunBacktestRequest) (*
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "%v", err)
 	}
+	return backtestToPB(res), nil
+}
+
+// finite NaN / Inf 归零。统计量在退化情形下会是 NaN（全程空仓的净值是一条水平线，夏普的分母为 0），
+// 而 JSON 无法序列化 NaN——网关写出状态码后序列化失败，页面只会拿到一个空响应。
+func finite(f float64) float64 {
+	if math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0
+	}
+	return f
+}
+
+// backtestToPB 回测结果 → proto（数值先净化）。
+func backtestToPB(res *BacktestResult) *pb.RunBacktestResponse {
 	out := &pb.RunBacktestResponse{
 		Ok:              res.OK,
 		Message:         res.Message,
-		TotalReturn:     res.TotalReturn,
-		AnnualReturn:    res.AnnualReturn,
-		MaxDrawdown:     res.MaxDrawdown,
-		WinRate:         res.WinRate,
-		BenchmarkReturn: res.BenchmarkReturn,
-		Sharpe:          res.Sharpe,
+		TotalReturn:     finite(res.TotalReturn),
+		AnnualReturn:    finite(res.AnnualReturn),
+		MaxDrawdown:     finite(res.MaxDrawdown),
+		WinRate:         finite(res.WinRate),
+		BenchmarkReturn: finite(res.BenchmarkReturn),
+		Sharpe:          finite(res.Sharpe),
 	}
 	for _, p := range res.Curve {
-		out.EquityCurve = append(out.EquityCurve, &pb.EquityPoint{Date: p.Date, Strategy: p.Strategy, Benchmark: p.Benchmark})
+		out.EquityCurve = append(out.EquityCurve, &pb.EquityPoint{
+			Date: p.Date, Strategy: finite(p.Strategy), Benchmark: finite(p.Benchmark)})
 	}
-	return out, nil
+	for _, r := range res.PhaseReturns {
+		out.PhaseReturns = append(out.PhaseReturns, finite(r))
+	}
+	for _, r := range res.RandomReturns {
+		out.RandomReturns = append(out.RandomReturns, finite(r))
+	}
+	out.RandomCandidates = int32(res.RandomCandidates)
+	out.BlockedBuys, out.DeferredSells = int32(res.BlockedBuys), int32(res.DeferredSells)
+	return out
 }
 
 // OptimizePortfolio 最优夏普组合优化（同步执行，候选 ≤10 只时秒级完成）。
@@ -253,13 +282,13 @@ func (s *Server) OptimizePortfolio(ctx context.Context, req *pb.OptimizePortfoli
 		return nil, status.Errorf(codes.InvalidArgument, "%v", err)
 	}
 	out := &pb.OptimizePortfolioResponse{
-		Sharpe:           res.Sharpe,
-		ExpRetAnnual:     res.ExpRetAnnual,
-		VolAnnual:        res.VolAnnual,
+		Sharpe:            res.Sharpe,
+		ExpRetAnnual:      res.ExpRetAnnual,
+		VolAnnual:         res.VolAnnual,
 		EqualWeightSharpe: res.EqualSharpe,
-		CashLeft:         res.CashLeft,
-		WeeksUsed:        int32(res.WeeksUsed),
-		SubsetsEvaluated: int32(res.SubsetsEvaluated),
+		CashLeft:          res.CashLeft,
+		WeeksUsed:         int32(res.WeeksUsed),
+		SubsetsEvaluated:  int32(res.SubsetsEvaluated),
 	}
 	for _, a := range res.Assets {
 		out.Assets = append(out.Assets, &pb.PortfolioAsset{

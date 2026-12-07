@@ -24,6 +24,9 @@ const (
 	MarketDataService_SyncDailyBars_FullMethodName    = "/marketdata.v1.MarketDataService/SyncDailyBars"
 	MarketDataService_SyncFinancials_FullMethodName   = "/marketdata.v1.MarketDataService/SyncFinancials"
 	MarketDataService_SyncIndexes_FullMethodName      = "/marketdata.v1.MarketDataService/SyncIndexes"
+	MarketDataService_SyncEtfBars_FullMethodName      = "/marketdata.v1.MarketDataService/SyncEtfBars"
+	MarketDataService_SyncBarsByDate_FullMethodName   = "/marketdata.v1.MarketDataService/SyncBarsByDate"
+	MarketDataService_SyncBasics_FullMethodName       = "/marketdata.v1.MarketDataService/SyncBasics"
 	MarketDataService_GetStock_FullMethodName         = "/marketdata.v1.MarketDataService/GetStock"
 	MarketDataService_GetBars_FullMethodName          = "/marketdata.v1.MarketDataService/GetBars"
 	MarketDataService_GetFinancials_FullMethodName    = "/marketdata.v1.MarketDataService/GetFinancials"
@@ -46,6 +49,12 @@ type MarketDataServiceClient interface {
 	SyncDailyBars(ctx context.Context, in *SyncDailyBarsRequest, opts ...grpc.CallOption) (*SyncTriggerResponse, error)
 	SyncFinancials(ctx context.Context, in *SyncFinancialsRequest, opts ...grpc.CallOption) (*SyncTriggerResponse, error)
 	SyncIndexes(ctx context.Context, in *SyncIndexesRequest, opts ...grpc.CallOption) (*SyncTriggerResponse, error)
+	// ETF 标的池日线（「指数与日历」同步会顺带刷新，也可单独触发）
+	SyncEtfBars(ctx context.Context, in *SyncEtfBarsRequest, opts ...grpc.CallOption) (*SyncTriggerResponse, error)
+	// 按交易日补全市场行情并链式重算复权因子（需 TUSHARE_TOKEN）；beg 空 = 从最后入库日之后补
+	SyncBarsByDate(ctx context.Context, in *SyncBarsByDateRequest, opts ...grpc.CallOption) (*SyncTriggerResponse, error)
+	// 每日指标（股息率 / 市值 / 估值）。接口限 1 次/小时、5 次/天，额度不够时带上进度正常返回，不等待
+	SyncBasics(ctx context.Context, in *SyncBasicsRequest, opts ...grpc.CallOption) (*SyncTriggerResponse, error)
 	// ---- 查询类 ----
 	GetStock(ctx context.Context, in *GetStockRequest, opts ...grpc.CallOption) (*GetStockResponse, error)
 	GetBars(ctx context.Context, in *GetBarsRequest, opts ...grpc.CallOption) (*GetBarsResponse, error)
@@ -107,6 +116,36 @@ func (c *marketDataServiceClient) SyncIndexes(ctx context.Context, in *SyncIndex
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(SyncTriggerResponse)
 	err := c.cc.Invoke(ctx, MarketDataService_SyncIndexes_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *marketDataServiceClient) SyncEtfBars(ctx context.Context, in *SyncEtfBarsRequest, opts ...grpc.CallOption) (*SyncTriggerResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SyncTriggerResponse)
+	err := c.cc.Invoke(ctx, MarketDataService_SyncEtfBars_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *marketDataServiceClient) SyncBarsByDate(ctx context.Context, in *SyncBarsByDateRequest, opts ...grpc.CallOption) (*SyncTriggerResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SyncTriggerResponse)
+	err := c.cc.Invoke(ctx, MarketDataService_SyncBarsByDate_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *marketDataServiceClient) SyncBasics(ctx context.Context, in *SyncBasicsRequest, opts ...grpc.CallOption) (*SyncTriggerResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SyncTriggerResponse)
+	err := c.cc.Invoke(ctx, MarketDataService_SyncBasics_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -187,6 +226,12 @@ type MarketDataServiceServer interface {
 	SyncDailyBars(context.Context, *SyncDailyBarsRequest) (*SyncTriggerResponse, error)
 	SyncFinancials(context.Context, *SyncFinancialsRequest) (*SyncTriggerResponse, error)
 	SyncIndexes(context.Context, *SyncIndexesRequest) (*SyncTriggerResponse, error)
+	// ETF 标的池日线（「指数与日历」同步会顺带刷新，也可单独触发）
+	SyncEtfBars(context.Context, *SyncEtfBarsRequest) (*SyncTriggerResponse, error)
+	// 按交易日补全市场行情并链式重算复权因子（需 TUSHARE_TOKEN）；beg 空 = 从最后入库日之后补
+	SyncBarsByDate(context.Context, *SyncBarsByDateRequest) (*SyncTriggerResponse, error)
+	// 每日指标（股息率 / 市值 / 估值）。接口限 1 次/小时、5 次/天，额度不够时带上进度正常返回，不等待
+	SyncBasics(context.Context, *SyncBasicsRequest) (*SyncTriggerResponse, error)
 	// ---- 查询类 ----
 	GetStock(context.Context, *GetStockRequest) (*GetStockResponse, error)
 	GetBars(context.Context, *GetBarsRequest) (*GetBarsResponse, error)
@@ -218,6 +263,15 @@ func (UnimplementedMarketDataServiceServer) SyncFinancials(context.Context, *Syn
 }
 func (UnimplementedMarketDataServiceServer) SyncIndexes(context.Context, *SyncIndexesRequest) (*SyncTriggerResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SyncIndexes not implemented")
+}
+func (UnimplementedMarketDataServiceServer) SyncEtfBars(context.Context, *SyncEtfBarsRequest) (*SyncTriggerResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SyncEtfBars not implemented")
+}
+func (UnimplementedMarketDataServiceServer) SyncBarsByDate(context.Context, *SyncBarsByDateRequest) (*SyncTriggerResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SyncBarsByDate not implemented")
+}
+func (UnimplementedMarketDataServiceServer) SyncBasics(context.Context, *SyncBasicsRequest) (*SyncTriggerResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SyncBasics not implemented")
 }
 func (UnimplementedMarketDataServiceServer) GetStock(context.Context, *GetStockRequest) (*GetStockResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetStock not implemented")
@@ -344,6 +398,60 @@ func _MarketDataService_SyncIndexes_Handler(srv interface{}, ctx context.Context
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(MarketDataServiceServer).SyncIndexes(ctx, req.(*SyncIndexesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _MarketDataService_SyncEtfBars_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SyncEtfBarsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MarketDataServiceServer).SyncEtfBars(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MarketDataService_SyncEtfBars_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MarketDataServiceServer).SyncEtfBars(ctx, req.(*SyncEtfBarsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _MarketDataService_SyncBarsByDate_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SyncBarsByDateRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MarketDataServiceServer).SyncBarsByDate(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MarketDataService_SyncBarsByDate_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MarketDataServiceServer).SyncBarsByDate(ctx, req.(*SyncBarsByDateRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _MarketDataService_SyncBasics_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SyncBasicsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MarketDataServiceServer).SyncBasics(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MarketDataService_SyncBasics_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MarketDataServiceServer).SyncBasics(ctx, req.(*SyncBasicsRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -482,6 +590,18 @@ var MarketDataService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SyncIndexes",
 			Handler:    _MarketDataService_SyncIndexes_Handler,
+		},
+		{
+			MethodName: "SyncEtfBars",
+			Handler:    _MarketDataService_SyncEtfBars_Handler,
+		},
+		{
+			MethodName: "SyncBarsByDate",
+			Handler:    _MarketDataService_SyncBarsByDate_Handler,
+		},
+		{
+			MethodName: "SyncBasics",
+			Handler:    _MarketDataService_SyncBasics_Handler,
 		},
 		{
 			MethodName: "GetStock",
