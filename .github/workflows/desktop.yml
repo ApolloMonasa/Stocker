@@ -109,8 +109,16 @@ jobs:
           path: release
           merge-multiple: true
 
-      - name: 合并校验和
-        run: cat release/*/SHA256SUMS > release/SHA256SUMS.full && mv release/SHA256SUMS.full release/SHA256SUMS && rm -f release/*/SHA256SUMS
+      - name: 校验和
+        # 三个平台的产物合并下载在同一个目录里（没有按平台分子目录），各自带的 SHA256SUMS 同名、会互相覆盖：
+        # 对着即将上传的安装包重新算一遍，保证校验和与 Release 里的文件一一对应
+        run: |
+          cd release
+          rm -f SHA256SUMS
+          files=$(ls *.exe *.deb *.rpm *.zip *.dmg 2>/dev/null || true)
+          test -n "$files"
+          sha256sum $files > SHA256SUMS
+          cat SHA256SUMS
 
       - uses: softprops/action-gh-release@v3
         with:
