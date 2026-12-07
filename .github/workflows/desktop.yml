@@ -114,6 +114,8 @@ jobs:
 
       - uses: softprops/action-gh-release@v3
         with:
+          # Release 说明由 GitHub 按自上个标签以来的提交自动生成
+          generate_release_notes: true
           files: |
             release/*.exe
             release/*.deb

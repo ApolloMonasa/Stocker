@@ -2,12 +2,21 @@
 
 格式参照 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号与桌面版安装包一致（`desktop/package.json`）。
 
-说明：git 标签只打到 `v1.0.0`。此后的版本是先出安装包、代码在 2026-12-07 才整理入库，所以 1.1.x 的功能对应的是那一天按子系统划分的一组提交，
-而不是逐版本的提交；`v1.0.0` 与 `1.1.0` 之间的补充版本（登录、因子中性化、桌面版起步）没有逐版记录，合并写在「1.0.x」一节。
+说明：git 标签在 `v1.0.0` 之后直到 `v1.1.3` 才补上。1.1.0 ~ 1.1.2 是先出安装包、代码在 2026-12-07 才整理入库，
+所以这几版的功能对应的是那一天按子系统划分的一组提交，而不是逐版本的提交；`v1.0.0` 与 `1.1.0` 之间的补充版本
+（登录、因子中性化、桌面版起步）没有逐版记录，合并写在「1.0.x」一节。从 1.1.3 起，安装包由 GitHub Actions
+（`desktop.yml`）在三个平台的原生环境里构建，推送 `v*` 标签即发布。
 
 ## [未发布]
 
-### 变更（仓库整理，2026-12-07）
+（暂无）
+
+## [1.1.3] - 2026-12-08
+
+### 变更（仓库整理）
+
+这是第一个由 GitHub Actions 构建并发布的版本：`desktop.yml` 在三个平台的原生 runner 上打包，并对打包后的可执行文件跑冒烟测试
+（Windows x64、Linux x64、macOS arm64 通过；Linux arm64 与 macOS Intel 的包为交叉构建，未实际运行）。
 
 - 许可证：新增 MIT `LICENSE`（代码可自由使用、修改与分发），`desktop/package.json` 的 `license` 同步改为 MIT。
 - 后端：`gofmt` 全量通过，`go mod tidy`；删除 staticcheck 查出的死代码（`realtimeProvider`、`errNoSource`、`signalDue`、`avg2`、`todoLater` 等），行为不变。

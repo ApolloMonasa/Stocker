@@ -241,7 +241,13 @@ v1.1.0 交付时的验证范围（如实说明；v1.1.0 新增社区选股 / ETF
 
 `.github/workflows/ci.yml` 是另一条流水线：每次推送与合并请求时检查后端格式（gofmt）、go vet、staticcheck、单元测试，
 以及前端构建与桌面版主进程的类型检查，与 `make check` 的内容一致；连库测试也一并运行（带一个空的 PostgreSQL）。
-2026-12-07 两条流水线都首次在 GitHub 上实际运行过。
+
+`desktop.yml` 在 2026-12-07 首次于 GitHub 上实跑通过（此前只在本地打包）：三个平台各自在原生 runner 上构建，
+并对打包后的可执行文件跑冒烟测试——Windows x64（约 5 分钟）、Linux x64（无显示模式，含 arm64 交叉构建，约 8 分钟）、
+macOS arm64（约 7 分钟）全部通过。Linux arm64 与 macOS Intel 的包是交叉构建的，包内容经 afterPack 校验，但没有实际运行；
+冒烟测试用的是解包目录里的可执行文件，不经过 NSIS 安装向导与 dmg 挂载。头两轮实跑暴露并修复了四处问题，都只在 CI 环境出现：
+Linux runner 上 Electron 因没有可用的 SUID 沙箱一启动就中止（生成图标时）、Windows 上直接 spawn `npm` 找不到 `npm.cmd`、
+runner 标签 `macos-14` 已下线、未配置 Secrets 时注入的空 `CSC_LINK` 被 electron-builder 当成证书路径。
 
 ## 打包防呆
 
