@@ -46,8 +46,8 @@ backend-build: ## 编译后端
 	cd backend && go build ./...
 
 # -p 1：设置 STOCKER_TEST_DATABASE_URL 时连库测试会在同一张表上互等锁，不能并行跑；未设置时连库测试自动跳过。
-# 连库测试读开发库里的真实数据（交易日历、日线、策略表），只能在开发机上跑，空库上会失败。
-backend-test: ## 运行后端测试（设了 STOCKER_TEST_DATABASE_URL 时连库测试一并运行，需要开发库）
+# 连库测试在空库上也能跑：读交易日历 / 日线 / 股票的用例在库里没有这些数据时会补一份最小的夹具。
+backend-test: ## 运行后端测试（设了 STOCKER_TEST_DATABASE_URL 时连库测试一并运行，空库即可）
 	cd backend && go test -p 1 ./...
 
 backend-vet: ## go vet 后端

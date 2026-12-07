@@ -188,7 +188,7 @@ func TestBasicsStrategiesEndToEnd(t *testing.T) {
 	}
 }
 
-// openTestTx 连开发库并开一个事务，测试结束回滚（不留数据）；未设置 STOCKER_TEST_DATABASE_URL 时跳过。
+// openTestTx 连库并开一个事务，测试结束回滚（不留数据）；未设置 STOCKER_TEST_DATABASE_URL 时跳过。
 func openTestTx(t *testing.T) (*Server, func()) {
 	t.Helper()
 	dsn := os.Getenv("STOCKER_TEST_DATABASE_URL")
@@ -197,6 +197,10 @@ func openTestTx(t *testing.T) (*Server, func()) {
 	}
 	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{Logger: gormlogger.Default.LogMode(gormlogger.Silent)})
 	if err != nil {
+		t.Fatal(err)
+	}
+	// 空库（CI、新装的机器）上先建表：不依赖别的包的测试先跑过；已有表的库上是幂等的
+	if err := database.Migrate(context.Background(), slog.New(slog.NewTextHandler(io.Discard, nil)), db); err != nil {
 		t.Fatal(err)
 	}
 	tx := db.Begin()

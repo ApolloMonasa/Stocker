@@ -174,6 +174,7 @@ func newBasicsRunner(t *testing.T) (*Runner, *basicsFake, *time.Time) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { tx.Rollback() })
+	seedIfEmpty(t, tx) // 空库上补一份最小的交易日历 / 日线 / 股票，见 fixtures_test.go
 	fake := &basicsFake{}
 	clock := time.Now()
 	r := &Runner{DB: tx, Src: fake, Cfg: config.LoadMarketData(), Log: log, nowFn: func() time.Time { return clock }}
@@ -537,6 +538,12 @@ func TestBasicsPlanIgnoresFutureCalendar(t *testing.T) {
 	// 真实的截面在逐日入库（滴灌），clearBasics 只清日历最末（未来）的日期：这里要把最近的真实截面也清掉
 	clearBasicsSince(t, r, dateMinusDaysForTest(last, 20))
 	*clock = nextSundayOf(last).Add(10 * time.Hour) // 行情之后的那个周日 10:00：latest 的截面早该有了
+	// 先把行情之后的日历清掉（事务里，结束时回滚）：本用例的前提是"行情已经到了本周最后一个交易日"，
+	// 而日历里本周剩下的开市日（行情停在周中时就有）会让"今天及以前的最后一个开市日"越过行情——
+	// 用例不能只在行情停在周五的日子才通过。清掉之后，未来的日期只剩下面故意加的那一天。
+	if err := r.DB.Where("date > ?", last).Delete(&database.TradeCalendar{}).Error; err != nil {
+		t.Fatal(err)
+	}
 	// 事务里把日历再往后加一天（库里的日历已经延伸过也不冲突）
 	if err := r.DB.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "date"}}, DoNothing: true}).
 		Create(&database.TradeCalendar{Date: "2099-07-15", IsOpen: true}).Error; err != nil {

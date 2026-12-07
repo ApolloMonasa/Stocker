@@ -1,9 +1,6 @@
-# 持续集成：推送与合并请求时跑一遍离线可重复的检查——
-#   后端：gofmt、go vet、staticcheck、编译、单元测试
+# 持续集成：推送与合并请求时跑一遍与 `make check` 相同的检查——
+#   后端：gofmt、go vet、staticcheck、编译、测试（带一个空的 PostgreSQL，连库测试一并运行）
 #   前端与桌面版：前端构建（含 TypeScript 类型检查）、桌面版主进程类型检查
-#
-# 不跑连库测试：那部分用例读取开发库里的真实数据（交易日历、日线、已登记的策略），在空库上会失败，
-# 只能在配了 STOCKER_TEST_DATABASE_URL 的开发机上运行（make backend-test）。不设置该变量时它们自动跳过。
 # 不打包桌面版；安装包的构建、冒烟测试与发布见 desktop.yml。
 name: ci
 
@@ -24,7 +21,24 @@ jobs:
   backend:
     name: Backend
     runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: stocker
+          POSTGRES_PASSWORD: stocker
+          POSTGRES_DB: stocker
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U stocker"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
     env:
+      # 空库即可：连库测试自己建表；读交易日历 / 日线 / 股票的用例在库里没有这些数据时会补一份最小的夹具
+      # （internal/marketdata/sync/fixtures_test.go）。依赖真实行情的用例数据不足时自动跳过，只在开发机上运行。
+      STOCKER_TEST_DATABASE_URL: postgres://stocker:stocker@localhost:5432/stocker?sslmode=disable
       TZ: Asia/Shanghai
     steps:
       - uses: actions/checkout@v7
@@ -40,7 +54,7 @@ jobs:
       - name: 格式、vet、staticcheck、编译
         run: make backend-fmt-check backend-vet backend-lint backend-build
 
-      - name: 后端单元测试（不含连库测试）
+      - name: 后端测试（含连库测试，串行执行）
         run: make backend-test
 
   web:

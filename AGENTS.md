@@ -125,8 +125,10 @@ cd desktop && node scripts/smoke.mjs   # 开发态冒烟测试
   被超跌、低波这类价格策略选中。给测试造 `StockSeries` 时 `Dates` 的最后一天要等于打分日。
 - **连库测试要 `go test -p 1 ./...`**：strategy 与 market-data/sync 两个包都有连库测试（`STOCKER_TEST_DATABASE_URL`），
   并行时会在同一张表上互等锁（事务里设了 5 秒锁超时，会直接失败）。
-  **连库测试读的是开发库里的真实数据**（交易日历、日线、已登记的策略；2026-12-07 在空库上实跑有 8 个用例失败），
-  所以 CI（`.github/workflows/ci.yml`）只跑离线测试，连库测试只能在开发机上用 `make backend-test` 加连接串运行。
+  **连库测试要能在空库上跑**（CI 带一个空的 PostgreSQL）：读交易日历 / 日线 / 股票的用例靠 `newBasicsRunner` 在库里
+  没有这些数据时补的最小夹具（`sync/fixtures_test.go`），开发库上有真实数据时什么都不写。新写连库测试时别默认库里有
+  某段真实数据——要么自己造，要么照 `fixtures_test.go` 补，不要用 skip 绕过去；也别假设行情停在哪一天
+  （`TestBasicsPlanIgnoresFutureCalendar` 曾只在行情停在周五的日子才通过）。真正需要历史行情的用例数据不足时才跳过。
 - **统计量里的 NaN / Inf 必须在 gRPC 出口归零**：JSON 序列化不了 NaN，gin 写出 200 之后才失败，页面只会拿到空响应（全程空仓的策略夏普分母为 0，曾因此拿不到回测）。
 - **Tushare 各接口的限频按实测为准，报错原文最可靠**：`daily_basic`（每日指标）是每分钟 1 次、每小时 1 次、每天 5 次（滚动 24 小时），**被拒的调用同样计数**；
   `adj_factor`、`stock_basic`、`index_daily` 低积分档每小时 1 次；`daily` 可高频。探测限频时别反复试——每被拒一次都可能把窗口往后推，先看 `sync_runs.detail` 里的原文。

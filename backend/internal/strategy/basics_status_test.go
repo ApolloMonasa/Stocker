@@ -29,6 +29,15 @@ func TestListStrategiesBasicsReady(t *testing.T) {
 	tx.Where("1 = 1").Delete(&database.StockBasic{})
 	tx.Where("1 = 1").Delete(&database.ApiBackoff{})
 	tx.Where("1 = 1").Delete(&database.ApiCall{})
+	// 策略在服务启动时登记进库（EnsureStrategies）；迁移只写入最早的三个内置策略，社区 / ETF / 事件类要等启动时才登记，
+	// 所以空库（CI、新装的机器）上先登记一遍。已登记全时跳过：upsert 会在事务里锁住这些行。
+	var registered int64
+	tx.Model(&database.Strategy{}).Where("code = ?", EventLimitUpCode).Count(&registered)
+	if registered == 0 {
+		if err := s.EnsureStrategies(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	res, err := s.ListStrategies(ctx, &pb.ListStrategiesRequest{})
 	if err != nil {
