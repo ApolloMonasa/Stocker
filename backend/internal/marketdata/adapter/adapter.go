@@ -346,18 +346,24 @@ func NewSource(log *slog.Logger, qps float64, barsSource, tushareToken string, t
 	return c
 }
 
-var errAllCooling = errors.New("所有数据源均处于冷却期（疑似全被限流），稍后重试")
+var (
+	errAllCooling = errors.New("所有数据源均处于冷却期（疑似全被限流），稍后重试")
+	errNoSource   = errors.New("链上没有可用的数据源实现该能力")
+)
 
 // tryChain 逐源尝试：跳过冷却中/无该能力的源；成功即返回；
 // 解析错误同样触发转移——数据源改版时自动切换到下一家。
 // call 返回 supported=false 表示该源不实现此能力。
 // 全部失败时把每个源的失败原因连同来源名一起返回（用换行分隔）：
 // 同一条链上前后几家各有各的原因（例如 Tushare 超频、东财断连），只留最后一个就看不出全貌。
+// 一个源都没去调用时：有源因冷却被跳过就报冷却（它们可能实现这项能力），否则说明这条链上根本没有源实现它。
 func tryChain[T any](chain []*srcEntry, call func(impl any) (v T, supported bool, err error)) (T, error) {
 	var zero T
 	var errs []error
+	cooling := 0 // 处于冷却期、没去调用的源：不知道它们是否实现这项能力
 	for _, e := range chain {
 		if !e.available() {
+			cooling++
 			continue
 		}
 		v, supported, err := call(e.impl)
@@ -372,6 +378,11 @@ func tryChain[T any](chain []*srcEntry, call func(impl any) (v T, supported bool
 		errs = append(errs, fmt.Errorf("%s: %w", e.name, err))
 	}
 	if len(errs) == 0 {
+		// 没有源被冷却跳过，却也没有任何一个实现这项能力：不是限流，别报成"冷却"——
+		// 例如把 BARS_SOURCE 固定成一家不支持这项能力的源，照"冷却"去排查只会白等。
+		if cooling == 0 {
+			return zero, errNoSource
+		}
 		return zero, errAllCooling
 	}
 	return zero, errors.Join(errs...)

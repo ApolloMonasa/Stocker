@@ -101,6 +101,9 @@ sudo systemctl reload nginx
 
 证书自动续期 certbot 已配好 systemd timer。Caddy 用户更简单：`stocker.example.com { reverse_proxy 127.0.0.1:8080 }` 两行即可（HTTPS 自动）。
 
+示例配置里带了对登录 / 注册接口的限流（每个 IP 每秒 2 次、突发 5 次，超出的返回 503）：网关自身没有限流与验证码（见 [auth.md](auth.md)），
+换成别的反代时也要自己加上；套了 CDN 时注意按真实 IP 而不是 CDN 节点的地址计数。
+
 ### 管理令牌与登录密钥
 
 公网部署**务必**在 `.env` 设置这两项，缺一项都有实际风险：

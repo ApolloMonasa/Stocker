@@ -79,7 +79,9 @@ base64url(userID|过期时间戳) . base64url(HMAC-SHA256(payload, AUTH_SECRET))
 
 ## 7. 已知局限
 
-- 登录接口没有限流与验证码，可被用于在线撞库；公网部署建议在反向代理层对 `/api/v1/auth/` 限制请求频率（Nginx 的 `limit_req`），示例配置 `backend/deploy/nginx.conf.example` 里暂未包含这一项。
+- 登录接口本身没有限流与验证码，可被用于在线撞库；公网部署靠反向代理层挡住。`backend/deploy/nginx.conf.example`
+  已对 `POST /api/v1/auth/login` 与 `/register` 做限流（每个 IP 每秒 2 次、突发 5 次，超出的返回 503），
+  换成别的反代（如 Caddy）或自己写 Nginx 配置时别漏掉这一段。
 - 令牌无法单独吊销，只能等到期或更换密钥（全体下线）。
 - 令牌放在 `localStorage`，页面若有 XSS 即可被读取；生产环境务必使用 HTTPS。
 - 不隔离数据（见第 4 节），登录不提供任何访问控制上的差异。

@@ -3,6 +3,16 @@
 #       按注释替换域名后 ln -s 到 sites-enabled，再 certbot 签发证书（见 docs/deploy.md「反向代理」一节）
 # 前提：docker-compose.prod.yml 已用 GATEWAY_BIND=127.0.0.1 启动（面板只监听本机回环）
 
+# 登录 / 注册接口限流：网关自己没有限流与验证码（见 docs/auth.md），放在这里挡住在线撞库。
+# 只统计 POST /api/v1/auth/login 与 /register——查看登录态的 GET /auth/me 每次打开页面都会调，不限。
+# 每个 IP 每秒 2 次、允许突发 5 次，超出的请求直接返回 503。
+# 套了 CDN 或另一层反向代理时，$binary_remote_addr 是那一层的地址，要换成 X-Forwarded-For 里的真实 IP。
+map "$request_method:$request_uri" $stocker_auth_key {
+    default "";
+    "~^POST:/api/v1/auth/(login|register)" $binary_remote_addr;
+}
+limit_req_zone $stocker_auth_key zone=stocker_auth:10m rate=2r/s;
+
 # HTTP → HTTPS 跳转（certbot 首签前先把 443 段注释掉、用 80 段的纯代理完成签发）
 server {
     listen 80;
@@ -31,6 +41,10 @@ server {
     # 回测/优化接口可能耗时数分钟，放宽代理超时
     proxy_read_timeout 660s;
     proxy_send_timeout 660s;
+
+    # 登录 / 注册限流（哪些请求计数见文件开头的 map；其余请求的 key 为空，不受影响）
+    limit_req zone=stocker_auth burst=5 nodelay;
+    limit_req_status 503;
 
     location / {
         proxy_pass http://127.0.0.1:8080;     # gateway 绑定的回环端口
