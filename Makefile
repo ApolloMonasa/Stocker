@@ -34,10 +34,10 @@ db-up: ## 启动本地 PostgreSQL（命名卷持久化，幂等）
 db-down: ## 停止本地 PostgreSQL
 	@$(PODMAN) stop $(PG_CONTAINER) 2>/dev/null || true
 
-db-backup: ## 备份数据库到 backups/（建议定期执行）
-	@mkdir -p backups
-	$(PODMAN) exec $(PG_CONTAINER) pg_dump -U stocker -d stocker | gzip > backups/stocker-$$(date +%F).sql.gz
-	@ls -lh backups/ | tail -1
+DB_BACKUP_KEEP ?= 14  # 本地备份保留份数
+
+db-backup: ## 备份数据库到 backups/，保留最近 DB_BACKUP_KEEP 份（脚本 scripts/db-backup.sh 可直接放进 crontab）
+	PG_CONTAINER=$(PG_CONTAINER) ./scripts/db-backup.sh $(DB_BACKUP_KEEP)
 
 db-logs: ## 查看 PostgreSQL 日志
 	$(PODMAN) logs -f $(PG_CONTAINER)

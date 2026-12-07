@@ -41,6 +41,7 @@ make check          # 提交前检查：格式、vet、staticcheck、编译、�
 make backend-test   # 后端测试（设置 STOCKER_TEST_DATABASE_URL 时连库测试一并运行）
 make backend-build  # 编译
 make db-up / db-down
+make db-backup     # 备份数据库到 backups/，保留最近 14 份（DB_BACKUP_KEEP 可改）；脚本 scripts/db-backup.sh 可交给定时任务
 ```
 
 全部命令见 `make help`。

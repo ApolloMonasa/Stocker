@@ -102,6 +102,9 @@ cd desktop && node scripts/smoke.mjs   # 开发态冒烟测试
 - Go 模块走 goproxy.cn；buf/protoc 插件装在 `~/.local/bin` 与 `~/go/bin`（Makefile 已加 PATH）。
 - 数据源限流史（本机）：东财 push2/push2his 因重试风暴被封（恢复数小时）；腾讯 fqkline 在 6 QPS 下约 10 分钟触发 501。**对策已内置**：解析错误不重试、请求抖动、连续失败熔断、多源自动转移（`BARS_SOURCE=auto`：东财→腾讯→新浪）、回填两阶段（raw 与因子分离，新浪独力完成 raw）。**严禁多进程并发跑同步任务**（限速按进程叠加）。
 - 环境变量见 `.env.example`（`BARS_SOURCE`、限速 ≤3、池范围开关）。
+- **开发库每天 23:30 自动备份**：systemd 用户定时器 `stocker-backup.timer`（单元文件在 `~/.config/systemd/user/`）调用 `scripts/db-backup.sh`，
+  备份到 `backups/` 并保留最近 14 份；容器停着会先启动它，导出不完整的文件会被丢弃。本机的 crontab 被 PAM 禁用（`apollo` 用户不允许使用），
+  所以用的是用户定时器——它只在用户登录期间运行（没开 lingering）。手动备份用 `make db-backup`。
 - **cron 表达式是 5 字段**（分 时 日 月 周）：`0 17 * * 1-5` 是工作日 17:00，开头的 0 是分钟不是秒。写成 6 字段会解析失败，定时任务整个挂不上（曾因此让每日指标的定时任务静默失效）。
 - **ETF 必须用复权价做回测，但因子不能取"复权价 ÷ 不复权价"**：腾讯 / 东财给 ETF 的复权价是加性口径（前复权 = 原始价 × scale − 此后每份现金分红），
   比值随价格漂移、会造出 ±1% 的假涨跌。`sync/etf.go` 从原始价与前复权价里还原出拆分 / 折算 / 分红，再按交易所口径构造乘法因子（详见 `docs/data-conventions.md` 第 5 节）。
