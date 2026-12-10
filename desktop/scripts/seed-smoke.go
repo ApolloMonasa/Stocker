@@ -54,10 +54,9 @@ func seed(profile, pgCtl string) (err error) {
 	}
 	ctl := func(args ...string) error {
 		cmd := exec.Command(pgCtl, append([]string{"-D", data, "-w", "-t", "60"}, args...)...)
-		if output, err := cmd.CombinedOutput(); err != nil {
-			return fmt.Errorf("pg_ctl: %w: %s", err, output)
-		}
-		return nil
+		// Windows 的 postgres 会继承 pg_ctl 的句柄。把输出交给验收日志，pg_ctl 退出即可继续写库。
+		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+		return cmd.Run()
 	}
 	if err := ctl("-l", filepath.Join(profile, "logs", "postgresql.log"), "-o", options, "start"); err != nil {
 		return err
