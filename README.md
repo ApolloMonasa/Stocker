@@ -75,7 +75,7 @@ podman-compose -f backend/deploy/docker-compose.prod.yml --env-file .env up -d
 ## 桌面版（Windows / Linux / macOS）
 
 `desktop/` 下是 Electron 打包的桌面版：三个 Go 服务、前端和一份内嵌 PostgreSQL 随应用分发，装好即用，不需要自己装数据库。
-安装包在 [GitHub Releases](https://github.com/ApolloMonasa/Stocker/releases)（当前版本 v1.1.3：Windows 安装程序、Linux deb / rpm、
+安装包在 [GitHub Releases](https://github.com/ApolloMonasa/Stocker/releases)（当前版本 v1.2.0：Windows 安装程序、Linux deb / rpm、
 macOS zip / dmg，各有 x64 与 arm64 两个架构），由 GitHub Actions 在三个平台原生构建并做冒烟测试后发布，附 `SHA256SUMS`。
 安装包未签名：Windows 可能提示“未知发布者”，macOS 首次打开需在系统设置里放行。
 

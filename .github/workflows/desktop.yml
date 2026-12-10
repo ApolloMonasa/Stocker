@@ -223,10 +223,21 @@ jobs:
           sha256sum $files > SHA256SUMS
           cat SHA256SUMS
 
+      # 预先用 gh 准备的草稿只接收安装包，保留其标题、正文和草稿状态。
+      - name: 读取标签已有的 Release 状态
+        id: existing
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          draft=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -r --arg tag "$GITHUB_REF_NAME" '.[] | select(.tag_name == $tag) | .draft')
+          echo "draft=$draft" >> "$GITHUB_OUTPUT"
+
       - uses: softprops/action-gh-release@v3
         with:
-          # Release 说明由 GitHub 按自上个标签以来的提交自动生成
-          generate_release_notes: true
+          draft: ${{ steps.existing.outputs.draft == 'true' }}
+          generate_release_notes: ${{ steps.existing.outputs.draft == '' }}
           files: |
             release/*.exe
             release/*.deb
