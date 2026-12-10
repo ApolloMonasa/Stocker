@@ -92,7 +92,9 @@ jobs:
         run: |
           $installer = Get-Item release/Stocker-Setup-*.exe
           $dir = Join-Path $env:RUNNER_TEMP "StockerCandidate"
-          Get-FileHash $installer.FullName -Algorithm SHA256
+          $evidence = New-Item -ItemType Directory -Force (Join-Path $env:RUNNER_TEMP "stocker-evidence")
+          $hash = (Get-FileHash $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $($installer.Name)" | Set-Content -Encoding ascii (Join-Path $evidence.FullName "installer.sha256")
           $proc = Start-Process $installer.FullName -ArgumentList "/S /currentuser /D=$dir" -PassThru -Wait
           if ($proc.ExitCode -ne 0) { throw "安装失败 $($proc.ExitCode)" }
           $app = Join-Path $dir "Stocker.exe"
@@ -104,7 +106,8 @@ jobs:
         working-directory: desktop
         run: |
           dmg=(release/*-arm64-mac.dmg)
-          shasum -a 256 "${dmg[0]}"
+          mkdir -p "$RUNNER_TEMP/stocker-evidence"
+          shasum -a 256 "${dmg[0]}" > "$RUNNER_TEMP/stocker-evidence/installer.sha256"
           mount=$(mktemp -d "$RUNNER_TEMP/stocker-dmg.XXXXXX")
           hdiutil attach -readonly -nobrowse -mountpoint "$mount" "${dmg[0]}"
           trap 'hdiutil detach "$mount"' EXIT
@@ -117,12 +120,14 @@ jobs:
         env:
           STOCKER_SMOKE_EVIDENCE_DIR: ${{ runner.temp }}/stocker-evidence
           UNPACKED_APP: ${{ matrix.app }}
-        run: node scripts/smoke.mjs --app "${CANDIDATE_APP:-$UNPACKED_APP}"
+        run: |
+          node scripts/smoke.mjs --app "${CANDIDATE_APP:-$UNPACKED_APP}"
+          echo "$GITHUB_SHA" > "$STOCKER_SMOKE_EVIDENCE_DIR/revision.txt"
 
       - uses: actions/upload-artifact@v7
         with:
           name: acceptance-${{ matrix.platform }}
-          path: ${{ runner.temp }}/stocker-evidence/*.json
+          path: ${{ runner.temp }}/stocker-evidence/
           if-no-files-found: error
 
       - uses: actions/upload-artifact@v7

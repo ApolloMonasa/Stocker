@@ -220,7 +220,7 @@ node scripts/smoke.mjs --app release/linux-unpacked/Stocker   # 打包后的可�
 冒烟测试会真实拉起应用两次：第一次用全新数据目录（走 initdb），第二次复用数据目录；断言页面渲染出导航菜单、
 `/healthz` 通过、策略注册表（`/api/v1/strategies`）在空库上也已写入全部策略（不少于 28 个）、控制台无报错、
 退出后没有遗留进程、`postmaster.pid` 与服务 pid 文件已清理。
-第一次启动实测注册、退出和重新登录。脚本在独立测试库中准备回测行情，第二次启动核对同一账号，断开页面到网关的业务请求并恢复，检查持仓数和重新运行后的收益。可用 `STOCKER_SMOKE_EVIDENCE_DIR` 指定两次 JSON 报告的保存位置。
+第一次启动实测注册、退出和重新登录。脚本通过打包所用的 Go 工具链与 pg_ctl 在独立测试库中准备回测行情，第二次启动核对同一账号，断开页面到网关的业务请求并恢复，检查持仓数和重新运行后的收益。可用 `STOCKER_SMOKE_EVIDENCE_DIR` 指定两次 JSON 报告的保存位置。
 应用侧的实现是 `--smoke-report=<文件>`（配合 `--user-data-dir=<目录>`），导出 JSON 报告与截图后以 0 / 1 退出。
 Linux 无显示环境加 `STOCKER_SMOKE_HEADLESS=1`。
 

@@ -1,0 +1,92 @@
+// 仅供 smoke.mjs 使用。通过应用内嵌的 pg_ctl 启动已关闭的临时测试库，写入回测所需的少量行情。
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+func main() {
+	if len(os.Args) != 3 {
+		fmt.Fprintln(os.Stderr, "用法：seed-smoke <临时用户目录> <应用的 pg_ctl>")
+		os.Exit(2)
+	}
+	if err := seed(os.Args[1], os.Args[2]); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+func seed(profile, pgCtl string) (err error) {
+	if !strings.HasPrefix(filepath.Base(profile), "stocker-smoke-") {
+		return fmt.Errorf("需要 smoke.mjs 创建的临时用户目录")
+	}
+	data := filepath.Join(profile, "pgdata")
+	raw, err := os.ReadFile(filepath.Join(profile, "secrets.json"))
+	if err != nil {
+		return err
+	}
+	var secrets struct{ PgPassword string }
+	if err := json.Unmarshal(raw, &secrets); err != nil || secrets.PgPassword == "" {
+		return fmt.Errorf("无法读取测试库口令")
+	}
+	socket, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		return err
+	}
+	port := socket.Addr().(*net.TCPAddr).Port
+	if err := socket.Close(); err != nil {
+		return err
+	}
+	options := fmt.Sprintf("-c listen_addresses=127.0.0.1 -p %d", port)
+	if runtime.GOOS != "windows" {
+		options += " -c unix_socket_directories="
+	}
+	ctl := func(args ...string) error {
+		cmd := exec.Command(pgCtl, append([]string{"-D", data, "-w", "-t", "60"}, args...)...)
+		if output, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("pg_ctl: %w: %s", err, output)
+		}
+		return nil
+	}
+	if err := ctl("-l", filepath.Join(profile, "logs", "postgresql.log"), "-o", options, "start"); err != nil {
+		return err
+	}
+	defer func() {
+		stopErr := ctl("-m", "fast", "stop")
+		if err == nil {
+			err = stopErr
+		}
+	}()
+	cfg, err := pgx.ParseConfig(fmt.Sprintf("host=127.0.0.1 port=%d user=stocker dbname=postgres sslmode=disable", port))
+	if err != nil {
+		return err
+	}
+	cfg.Password = secrets.PgPassword
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	conn, err := pgx.ConnectConfig(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	defer conn.Close(context.Background())
+	_, err = conn.Exec(ctx, `
+		INSERT INTO trade_calendar SELECT to_char(d,'YYYY-MM-DD'), true
+			FROM generate_series(current_date-240,current_date-1,'1 day') d WHERE extract(isodow FROM d)<=5;
+		INSERT INTO stocks(code,name,list_date) VALUES ('SMOKE','验收样本','2010-01-01');
+		INSERT INTO daily_bars(stock_code,trade_date,open,high,low,close,amount)
+			SELECT 'SMOKE',date,10,10,10,10,1e9 FROM trade_calendar;
+		INSERT INTO index_bars(index_code,trade_date,open,high,low,close)
+			SELECT '000300',date,100,100,100,100 FROM trade_calendar;`)
+	return err
+}

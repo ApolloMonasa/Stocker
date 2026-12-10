@@ -51,7 +51,10 @@ async function run(label, userData) {
   const report = existsSync(reportFile) ? JSON.parse(await fs.readFile(reportFile, 'utf8')) : null
   const leftovers = backendProcesses().filter((line) => !before.has(line.split(/\s/, 1)[0]))
   log(`${label}: exit=${code} 用时 ${((Date.now() - started) / 1000).toFixed(1)}s`)
-  if (code !== 0) console.log(output.join('').split('\n').slice(-25).join('\n'))
+  if (code !== 0) {
+    if (report?.error) log(report.error)
+    console.log(output.join('').split('\n').slice(-25).join('\n'))
+  }
   return { code, report, leftovers }
 }
 
@@ -79,14 +82,10 @@ function seedBacktest(userData) {
   const backendDir = appDir
     ? path.join(appDir, process.platform === 'darwin' ? '../Resources' : 'resources', 'backend')
     : path.join(DESKTOP_DIR, 'resources', `${process.platform}-${process.arch}`)
-  const postgres = path.join(backendDir, 'pg/bin', process.platform === 'win32' ? 'postgres.exe' : 'postgres')
-  const input = [
-    "INSERT INTO trade_calendar SELECT to_char(d,'YYYY-MM-DD'), true FROM generate_series(current_date-240,current_date-1,'1 day') d WHERE extract(isodow FROM d)<=5;",
-    "INSERT INTO stocks(code,name,list_date) VALUES ('SMOKE','验收样本','2010-01-01');",
-    "INSERT INTO daily_bars(stock_code,trade_date,open,high,low,close,amount) SELECT 'SMOKE',date,10,10,10,10,1e9 FROM trade_calendar;",
-    "INSERT INTO index_bars(index_code,trade_date,open,high,low,close) SELECT '000300',date,100,100,100,100 FROM trade_calendar;",
-  ].join('\n') + '\n'
-  execFileSync(postgres, ['--single', '-D', path.join(userData, 'pgdata'), 'postgres'], { input, encoding: 'utf8' })
+  const pgCtl = path.join(backendDir, 'pg/bin', process.platform === 'win32' ? 'pg_ctl.exe' : 'pg_ctl')
+  execFileSync('go', ['run', path.join(DESKTOP_DIR, 'scripts/seed-smoke.go'), userData, pgCtl], {
+    cwd: path.resolve(DESKTOP_DIR, '../backend'), stdio: 'inherit',
+  })
 }
 
 const userData = await fs.mkdtemp(path.join(os.tmpdir(), 'stocker-smoke-'))
