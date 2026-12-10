@@ -473,6 +473,7 @@ func (x *SyncBasicsRequest) GetBeg() string {
 type SyncTriggerResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	RunId         int64                  `protobuf:"varint,1,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	Message       string                 `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"` // 复用运行中的任务或由定时任务续补时的提示
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -512,6 +513,13 @@ func (x *SyncTriggerResponse) GetRunId() int64 {
 		return x.RunId
 	}
 	return 0
+}
+
+func (x *SyncTriggerResponse) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
 }
 
 type GetStockRequest struct {
@@ -1511,9 +1519,10 @@ const file_marketdata_v1_marketdata_proto_rawDesc = "" +
 	"\x03end\x18\x02 \x01(\tR\x03end\"B\n" +
 	"\x11SyncBasicsRequest\x12\x1b\n" +
 	"\tmax_dates\x18\x01 \x01(\x05R\bmaxDates\x12\x10\n" +
-	"\x03beg\x18\x02 \x01(\tR\x03beg\",\n" +
+	"\x03beg\x18\x02 \x01(\tR\x03beg\"F\n" +
 	"\x13SyncTriggerResponse\x12\x15\n" +
-	"\x06run_id\x18\x01 \x01(\x03R\x05runId\"%\n" +
+	"\x06run_id\x18\x01 \x01(\x03R\x05runId\x12\x18\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage\"%\n" +
 	"\x0fGetStockRequest\x12\x12\n" +
 	"\x04code\x18\x01 \x01(\tR\x04code\"\xa4\x01\n" +
 	"\x10GetStockResponse\x12\x12\n" +

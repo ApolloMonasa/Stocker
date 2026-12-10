@@ -9,6 +9,8 @@ if [ ! -d frontend/node_modules ]; then
   (cd frontend && npm install)
 fi
 
+(cd backend && go run ./cmd/gateway -init-pki)
+
 pids=()
 cleanup() {
   echo

@@ -326,9 +326,9 @@ type Recommendation struct {
 	Score         float64                `protobuf:"fixed64,4,opt,name=score,proto3" json:"score,omitempty"` // 综合分
 	Factors       []*FactorScore         `protobuf:"bytes,5,rep,name=factors,proto3" json:"factors,omitempty"`
 	PriceAtRec    float64                `protobuf:"fixed64,6,opt,name=price_at_rec,json=priceAtRec,proto3" json:"price_at_rec,omitempty"` // 推荐日收盘（前复权）
-	RetWeek       float64                `protobuf:"fixed64,7,opt,name=ret_week,json=retWeek,proto3" json:"ret_week,omitempty"`            // tracked=false 时无意义
-	RetMonth      float64                `protobuf:"fixed64,8,opt,name=ret_month,json=retMonth,proto3" json:"ret_month,omitempty"`
-	RetToDate     float64                `protobuf:"fixed64,9,opt,name=ret_to_date,json=retToDate,proto3" json:"ret_to_date,omitempty"`
+	RetWeek       *float64               `protobuf:"fixed64,7,opt,name=ret_week,json=retWeek,proto3,oneof" json:"ret_week,omitempty"`      // tracked=false 时无意义
+	RetMonth      *float64               `protobuf:"fixed64,8,opt,name=ret_month,json=retMonth,proto3,oneof" json:"ret_month,omitempty"`
+	RetToDate     *float64               `protobuf:"fixed64,9,opt,name=ret_to_date,json=retToDate,proto3,oneof" json:"ret_to_date,omitempty"`
 	Tracked       bool                   `protobuf:"varint,10,opt,name=tracked,proto3" json:"tracked,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -407,22 +407,22 @@ func (x *Recommendation) GetPriceAtRec() float64 {
 }
 
 func (x *Recommendation) GetRetWeek() float64 {
-	if x != nil {
-		return x.RetWeek
+	if x != nil && x.RetWeek != nil {
+		return *x.RetWeek
 	}
 	return 0
 }
 
 func (x *Recommendation) GetRetMonth() float64 {
-	if x != nil {
-		return x.RetMonth
+	if x != nil && x.RetMonth != nil {
+		return *x.RetMonth
 	}
 	return 0
 }
 
 func (x *Recommendation) GetRetToDate() float64 {
-	if x != nil {
-		return x.RetToDate
+	if x != nil && x.RetToDate != nil {
+		return *x.RetToDate
 	}
 	return 0
 }
@@ -437,7 +437,9 @@ func (x *Recommendation) GetTracked() bool {
 type GetRecommendationsResponse struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	Week            string                 `protobuf:"bytes,1,opt,name=week,proto3" json:"week,omitempty"`
-	Recommendations []*Recommendation      `protobuf:"bytes,2,rep,name=recommendations,proto3" json:"recommendations,omitempty"` // 按综合分倒序
+	Recommendations []*Recommendation      `protobuf:"bytes,2,rep,name=recommendations,proto3" json:"recommendations,omitempty"`               // 按综合分倒序
+	DecisionDate    string                 `protobuf:"bytes,3,opt,name=decision_date,json=decisionDate,proto3" json:"decision_date,omitempty"` // 生成本期名单使用的收盘行情日期
+	BuyDate         string                 `protobuf:"bytes,4,opt,name=buy_date,json=buyDate,proto3" json:"buy_date,omitempty"`                // 绩效跟踪的开盘买入基准日
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -484,6 +486,20 @@ func (x *GetRecommendationsResponse) GetRecommendations() []*Recommendation {
 		return x.Recommendations
 	}
 	return nil
+}
+
+func (x *GetRecommendationsResponse) GetDecisionDate() string {
+	if x != nil {
+		return x.DecisionDate
+	}
+	return ""
+}
+
+func (x *GetRecommendationsResponse) GetBuyDate() string {
+	if x != nil {
+		return x.BuyDate
+	}
+	return ""
 }
 
 type WeekPerformance struct {
@@ -3088,7 +3104,7 @@ type RunLimitUpBacktestResponse struct {
 	Ok              bool                   `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
 	Message         string                 `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
 	Variant         string                 `protobuf:"bytes,3,opt,name=variant,proto3" json:"variant,omitempty"`
-	EquityCurve     []*EquityPoint         `protobuf:"bytes,4,rep,name=equity_curve,json=equityCurve,proto3" json:"equity_curve,omitempty"` // 按买入日
+	EquityCurve     []*EquityPoint         `protobuf:"bytes,4,rep,name=equity_curve,json=equityCurve,proto3" json:"equity_curve,omitempty"` // 首个买入日为起点，收益记在卖出日
 	Trades          int32                  `protobuf:"varint,5,opt,name=trades,proto3" json:"trades,omitempty"`
 	Days            int32                  `protobuf:"varint,6,opt,name=days,proto3" json:"days,omitempty"`                       // 有成交的买入日数
 	AvgRet          float64                `protobuf:"fixed64,7,opt,name=avg_ret,json=avgRet,proto3" json:"avg_ret,omitempty"`    // 单笔毛收益均值 %
@@ -3259,7 +3275,7 @@ const file_strategy_v1_strategy_proto_rawDesc = "" +
 	"\rstrategy_code\x18\x02 \x01(\tR\fstrategyCode\"7\n" +
 	"\vFactorScore\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
-	"\x05score\x18\x02 \x01(\x01R\x05score\"\xc8\x02\n" +
+	"\x05score\x18\x02 \x01(\x01R\x05score\"\x82\x03\n" +
 	"\x0eRecommendation\x12\x1d\n" +
 	"\n" +
 	"stock_code\x18\x01 \x01(\tR\tstockCode\x12\x1d\n" +
@@ -3269,15 +3285,21 @@ const file_strategy_v1_strategy_proto_rawDesc = "" +
 	"\x05score\x18\x04 \x01(\x01R\x05score\x122\n" +
 	"\afactors\x18\x05 \x03(\v2\x18.strategy.v1.FactorScoreR\afactors\x12 \n" +
 	"\fprice_at_rec\x18\x06 \x01(\x01R\n" +
-	"priceAtRec\x12\x19\n" +
-	"\bret_week\x18\a \x01(\x01R\aretWeek\x12\x1b\n" +
-	"\tret_month\x18\b \x01(\x01R\bretMonth\x12\x1e\n" +
-	"\vret_to_date\x18\t \x01(\x01R\tretToDate\x12\x18\n" +
+	"priceAtRec\x12\x1e\n" +
+	"\bret_week\x18\a \x01(\x01H\x00R\aretWeek\x88\x01\x01\x12 \n" +
+	"\tret_month\x18\b \x01(\x01H\x01R\bretMonth\x88\x01\x01\x12#\n" +
+	"\vret_to_date\x18\t \x01(\x01H\x02R\tretToDate\x88\x01\x01\x12\x18\n" +
 	"\atracked\x18\n" +
-	" \x01(\bR\atracked\"w\n" +
+	" \x01(\bR\atrackedB\v\n" +
+	"\t_ret_weekB\f\n" +
+	"\n" +
+	"_ret_monthB\x0e\n" +
+	"\f_ret_to_date\"\xb7\x01\n" +
 	"\x1aGetRecommendationsResponse\x12\x12\n" +
 	"\x04week\x18\x01 \x01(\tR\x04week\x12E\n" +
-	"\x0frecommendations\x18\x02 \x03(\v2\x1b.strategy.v1.RecommendationR\x0frecommendations\"\xe5\x01\n" +
+	"\x0frecommendations\x18\x02 \x03(\v2\x1b.strategy.v1.RecommendationR\x0frecommendations\x12#\n" +
+	"\rdecision_date\x18\x03 \x01(\tR\fdecisionDate\x12\x19\n" +
+	"\bbuy_date\x18\x04 \x01(\tR\abuyDate\"\xe5\x01\n" +
 	"\x0fWeekPerformance\x12\x12\n" +
 	"\x04week\x18\x01 \x01(\tR\x04week\x12\x14\n" +
 	"\x05total\x18\x02 \x01(\x05R\x05total\x12\x18\n" +
@@ -3669,6 +3691,7 @@ func file_strategy_v1_strategy_proto_init() {
 	if File_strategy_v1_strategy_proto != nil {
 		return
 	}
+	file_strategy_v1_strategy_proto_msgTypes[6].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

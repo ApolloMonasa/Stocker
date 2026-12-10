@@ -785,7 +785,7 @@ func (s *Server) etfCheckSchedule(ctx context.Context, latest string, every int)
 // （交易日历没延伸到那一周时为空），isToday 表示 latest 是不是检查日。
 //
 // 「是不是本周最后一个交易日」要看本周之后还有没有开市日：没向后延伸的日历只到最新行情日为止，
-// 这时按工作日推断（见 noMoreOpenDays）——与周度选股策略判断决策日用的是同一个函数。
+// 这时按工作日推断（见 lastTradingDay）——与周度选股策略判断决策日用的是同一个函数。
 func (s *Server) etfWeeklySchedule(ctx context.Context, latest string) (last, next string, isToday bool, err error) {
 	t, err := time.ParseInLocation("2006-01-02", latest, time.Local)
 	if err != nil {
@@ -935,28 +935,26 @@ func (s *Server) etfBacktestFull(ctx context.Context, def *EtfStrategyDef, p Bac
 	if len(series) == 0 {
 		return &BacktestResult{OK: false, Message: "ETF 行情缺失（先在「运行状态」页同步指数与 ETF）"}, nil, nil, nil
 	}
-	// 区间起点早于标的池最早行情时，裁到最早行情之后
-	first := ""
+	// 日历可能已延伸到下一年，只用标的池实际有行情的区间。
+	first, last := "", ""
 	for _, e := range series {
-		if len(e.Dates) > 0 && (first == "" || e.Dates[0] < first) {
-			first = e.Dates[0]
+		if len(e.Dates) > 0 {
+			if first == "" || e.Dates[0] < first {
+				first = e.Dates[0]
+			}
+			last = max(last, e.Dates[len(e.Dates)-1])
 		}
 	}
-	if start < first {
-		start = first
-	}
+	start, end = max(start, first), min(end, last)
 	var dates []string
 	if err := s.DB.WithContext(ctx).Model(&database.TradeCalendar{}).
 		Where("is_open = true AND date >= ? AND date <= ?", start, end).
 		Order("date ASC").Pluck("date", &dates).Error; err != nil {
 		return nil, nil, nil, err
 	}
-	if len(dates) < 30 {
-		return &BacktestResult{OK: false, Message: "回测区间内交易日不足（ETF 行情自 " + first + " 起）"}, nil, nil, nil
-	}
 	var benchRows []database.IndexBar
 	if err := s.DB.WithContext(ctx).
-		Where("index_code = ? AND trade_date BETWEEN ? AND ?", adapterIndexCSI300, start, end).
+		Where("index_code = ? AND trade_date BETWEEN ? AND ? AND close > 0", adapterIndexCSI300, start, end).
 		Order("trade_date ASC").Find(&benchRows).Error; err != nil {
 		return nil, nil, nil, err
 	}
@@ -966,6 +964,17 @@ func (s *Server) etfBacktestFull(ctx context.Context, def *EtfStrategyDef, p Bac
 	benchOf := make(map[string]float64, len(benchRows))
 	for _, b := range benchRows {
 		benchOf[b.TradeDate] = b.Close
+	}
+
+	// 策略和基准共用首末估值日；区间内偶缺指数收盘时沿用前值。
+	for len(dates) > 0 && benchOf[dates[0]] == 0 {
+		dates = dates[1:]
+	}
+	for len(dates) > 0 && benchOf[dates[len(dates)-1]] == 0 {
+		dates = dates[:len(dates)-1]
+	}
+	if len(dates) < 30 {
+		return &BacktestResult{OK: false, Message: "回测区间内交易日不足（ETF 行情自 " + first + " 起）"}, nil, nil, nil
 	}
 
 	// 「每 N 个交易日检查一次」的检查日：日期在交易日历里的序号对 N 取余（见 tradingDayIndex），与回测区间的起点无关。
@@ -995,7 +1004,7 @@ func (s *Server) etfBacktestFull(ctx context.Context, def *EtfStrategyDef, p Bac
 		sm := &etfSim{series: series, fee: p.FeeBps / 10000, shares: map[string]float64{}, cash: 1.0}
 		var pending *etfTarget
 		curve := make([]EquityPoint, 0, len(dates))
-		bench0 := 0.0
+		bench0, bnav := benchOf[dates[0]], 1.0
 		for i, d := range dates {
 			if i > 0 && pending != nil { // 上一交易日收盘的信号，今日开盘执行
 				clipToSeries(pending, series)
@@ -1010,12 +1019,8 @@ func (s *Server) etfBacktestFull(ctx context.Context, def *EtfStrategyDef, p Bac
 				}
 			}
 			nav := sm.value(d, false)
-			if bench0 == 0 && benchOf[d] > 0 {
-				bench0 = benchOf[d]
-			}
-			bnav := 1.0
-			if bench0 > 0 && benchOf[d] > 0 {
-				bnav = benchOf[d] / bench0
+			if close := benchOf[d]; close > 0 {
+				bnav = close / bench0
 			}
 			curve = append(curve, EquityPoint{Date: d, Strategy: nav, Benchmark: bnav})
 			// 收盘后出信号：择时 / 轮动类按日、按周或每 N 个交易日检查，配置类只在建仓日与月末出再平衡指令。

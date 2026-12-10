@@ -10,7 +10,7 @@ import {
 } from '@ant-design/icons'
 import { Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useTheme } from '../theme/ThemeContext'
-import AuthMenu from './AuthMenu'
+import type { AuthUser } from '../api/client'
 
 const { Sider, Header, Content } = Layout
 
@@ -22,7 +22,7 @@ const menuItems = [
   { key: '/status', icon: <DashboardOutlined />, label: '运行状态' },
 ]
 
-export default function AppLayout() {
+export default function AppLayout({ user, onLogout }: { user: AuthUser; onLogout: () => void }) {
   const navigate = useNavigate()
   const location = useLocation()
   const { isDark, toggle } = useTheme()
@@ -68,7 +68,8 @@ export default function AppLayout() {
           <Tag color={isDark ? 'purple' : 'geekblue'} bordered={false}>
             个人版 · 仅作研究参考
           </Tag>
-          <AuthMenu />
+          <Typography.Text>{user.username}</Typography.Text>
+          <Button type="text" onClick={onLogout}>退出登录</Button>
           <Tooltip title={isDark ? '切换到浅色模式' : '切换到深色模式'}>
             <Button
               type="text"

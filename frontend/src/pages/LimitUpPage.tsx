@@ -3,7 +3,7 @@ import { Alert, Button, Card, Col, DatePicker, Row, Segmented, Select, Space, St
 import { PlayCircleOutlined } from '@ant-design/icons'
 import dayjs, { type Dayjs } from 'dayjs'
 import { Link } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { fetchLimitUpBacktest, fetchLimitUps } from '../api/client'
 import type { ColumnsType } from 'antd/es/table'
 import type { LimitUpItem } from '../api/types'
@@ -17,9 +17,9 @@ const KIND_LABEL: Record<string, { text: string; color: string }> = {
 }
 
 const RANGES = [
-  { label: '近 3 月', days: 90 },
-  { label: '近 6 月', days: 180 },
-  { label: '近 1 年', days: 365 },
+  { label: '近 3 月', value: 90 },
+  { label: '近 6 月', value: 180 },
+  { label: '近 1 年', value: 365 },
 ]
 
 // 涨停监测（打板）：某日收盘封板的名单、连板数与形态，以及「次日开盘买」这一可执行口径的回测
@@ -27,7 +27,7 @@ export default function LimitUpPage() {
   const [date, setDate] = useState<Dayjs | null>(null)
   const [variant, setVariant] = useState('first')
   const [days, setDays] = useState(180)
-  const [queryKey, setQueryKey] = useState(0)
+  const [hasRun, setHasRun] = useState(false)
 
   const upsQuery = useQuery({
     queryKey: ['limit-up', date],
@@ -36,12 +36,16 @@ export default function LimitUpPage() {
   const items = upsQuery.data?.items ?? []
   const variants = upsQuery.data?.variants ?? []
 
-  const btQuery = useQuery({
-    queryKey: ['limit-up-backtest', queryKey],
-    enabled: queryKey > 0,
-    queryFn: () => fetchLimitUpBacktest(variant, dayjs().subtract(days, 'day').format('YYYY-MM-DD')),
+  const backtest = useMutation({
+    mutationFn: ({ variant, startDate }: { variant: string; startDate: string }) =>
+      fetchLimitUpBacktest(variant, startDate),
   })
-  const bt = btQuery.data
+  const bt = backtest.data
+
+  function runBacktest() {
+    setHasRun(true)
+    backtest.mutate({ variant, startDate: dayjs().subtract(days, 'day').format('YYYY-MM-DD') })
+  }
 
   const columns: ColumnsType<LimitUpItem> = [
     {
@@ -125,17 +129,27 @@ export default function LimitUpPage() {
             <Space wrap>
               <Select
                 value={variant}
-                onChange={setVariant}
+                onChange={(value) => {
+                  setVariant(value)
+                  backtest.reset()
+                }}
                 style={{ minWidth: 170 }}
                 options={variants.map((v) => ({ value: v.code, label: v.name }))}
               />
-              <Segmented options={RANGES} value={RANGES.find((r) => r.days === days)} onChange={(v) => setDays((v as (typeof RANGES)[number]).days)} />
+              <Segmented
+                options={RANGES}
+                value={days}
+                onChange={(value) => {
+                  setDays(value)
+                  backtest.reset()
+                }}
+              />
               <Button
                 type="primary"
                 ghost
                 icon={<PlayCircleOutlined />}
-                loading={btQuery.isFetching}
-                onClick={() => setQueryKey((k) => k + 1)}
+                loading={backtest.isPending}
+                onClick={runBacktest}
               >
                 运行回测
               </Button>
@@ -144,7 +158,7 @@ export default function LimitUpPage() {
         >
           <Typography.Paragraph type="secondary" style={{ fontSize: 12 }}>
             口径：{curVariant?.rule ?? '—'}。信号日收盘封板 → 次日开盘等权买入 → 再次日开盘卖出；每日满仓轮动，单边费率 5bps；
-            次日一字涨停开盘的买不进，再次日跌停开盘的按收盘价卖出。
+            次日一字涨停开盘的买不进，再次日跌停开盘的按收盘价卖出。净值从首个买入日以 1 起算，每笔收益记在卖出日。
           </Typography.Paragraph>
           {bt && !bt.ok && <Alert type="warning" showIcon message={bt.message || '回测失败'} />}
           {bt?.ok && (
@@ -175,7 +189,11 @@ export default function LimitUpPage() {
               </Typography.Text>
             </>
           )}
-          {!bt && <Typography.Paragraph type="secondary">选择口径与区间后点击「运行回测」。</Typography.Paragraph>}
+          {backtest.isError && <Alert type="error" showIcon message="回测请求失败，请重新运行。" />}
+          {backtest.isIdle && (hasRun
+            ? <Alert type="info" showIcon message="参数已更改，请重新运行回测。" />
+            : <Typography.Paragraph type="secondary">选择口径与区间后点击「运行回测」。</Typography.Paragraph>
+          )}
         </Card>
       </Col>
     </Row>

@@ -16,10 +16,10 @@ func (r *Runner) backfillBeg() string {
 	return time.Now().AddDate(-r.Cfg.HistoryYears, 0, 0).Format("2006-01-02")
 }
 
-// SyncDailyBarsBackfill 冷启动全量回填：分批、断点续抓（已有数据的股票跳过）。
+// DailyBarsBackfill 冷启动全量回填：分批、断点续抓（已有数据的股票跳过）。
 // codes 为空时处理全部未退市股票。
-func (r *Runner) SyncDailyBarsBackfill(ctx context.Context, codes []string) error {
-	return r.run(ctx, "daily_bars_backfill", func(ctx context.Context) (any, error) {
+func (r *Runner) DailyBarsBackfill(codes []string) Task {
+	return r.task(taskKey{kind: "daily_bars_backfill", codes: codeScope(codes)}, func(ctx context.Context) (any, error) {
 		stocks, err := r.loadStocks(ctx, codes)
 		if err != nil {
 			return nil, err
@@ -103,14 +103,14 @@ func (r *Runner) SyncDailyBarsBackfill(ctx context.Context, codes []string) erro
 	})
 }
 
-// SyncDailyBarsIncremental 日常增量：从每只股票最后入库日补到最新。
+// DailyBarsIncremental 日常增量：从每只股票最后入库日补到最新。
 // 覆盖漏抓补数——每次从最后交易日重拉，窗口内的缺口自动补齐。
-func (r *Runner) SyncDailyBarsIncremental(ctx context.Context, codes []string) error {
-	return r.run(ctx, "daily_bars_incremental", func(ctx context.Context) (any, error) {
+func (r *Runner) DailyBarsIncremental(codes []string) Task {
+	return r.task(taskKey{kind: "daily_bars_incremental", codes: codeScope(codes)}, func(ctx context.Context) (any, error) {
 		// 配置了 Tushare 且未限定股票范围时，优先走按日全市场：每天约 2 次请求，
 		// 且复权因子按昨收链式重算（不受多源后复权基准不一致的影响）。失败再回退逐股增量。
 		if _, ok := r.Src.(adapter.DailyByDateSource); ok && len(codes) == 0 {
-			if err := r.SyncDailyByDate(ctx, "", ""); err == nil {
+			if err := r.DailyByDate("", "").Run(ctx); err == nil {
 				return map[string]any{"stocks": 0, "done": 0, "failed": 0, "rows": 0, "via": "bars_by_date"}, nil
 			} else {
 				r.Log.Warn("bars by date failed, fallback to per-stock incremental", "error", err)
@@ -314,10 +314,10 @@ func (r *Runner) lastBarDates(ctx context.Context) (map[string]string, error) {
 	return m, nil
 }
 
-// SyncFactors 全区间复权因子补齐（独立于回填/增量：因子源限流恢复后重跑）。
+// Factors 全区间复权因子补齐（独立于回填/增量：因子源限流恢复后重跑）。
 // codes 为空时处理全部有日线的股票。
-func (r *Runner) SyncFactors(ctx context.Context, codes []string) error {
-	return r.run(ctx, "factors_refresh", func(ctx context.Context) (any, error) {
+func (r *Runner) Factors(codes []string) Task {
+	return r.task(taskKey{kind: "factors_refresh", codes: codeScope(codes)}, func(ctx context.Context) (any, error) {
 		if len(codes) == 0 {
 			var err error
 			codes, err = r.codesHavingBars(ctx)

@@ -216,3 +216,12 @@ body::after {
 ::-webkit-scrollbar-track {
   background: transparent;
 }
+
+.session-blocker {
+  border: 0;
+  background: var(--bg);
+  color: var(--text);
+}
+.session-blocker::backdrop {
+  background: var(--bg);
+}

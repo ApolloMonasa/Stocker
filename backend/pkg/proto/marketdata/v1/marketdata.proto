@@ -75,6 +75,7 @@ message SyncBasicsRequest {
 
 message SyncTriggerResponse {
   int64 run_id = 1;
+  string message = 2; // 复用运行中的任务或由定时任务续补时的提示
 }
 
 message GetStockRequest {

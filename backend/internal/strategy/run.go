@@ -7,7 +7,10 @@ import (
 	"fmt"
 	"time"
 
+	"gorm.io/gorm"
+
 	"stocker/backend/pkg/database"
+	"stocker/backend/pkg/serviceauth"
 )
 
 // loadSeries 加载截止日前约 400 个自然日的前复权序列（含复权换算）。
@@ -160,7 +163,7 @@ const dataReadyRatio = 0.9
 // （2026-12-07 周一 0 点，连库测试当场抓到：小市值推荐 0 只）。所以要看日线实际到了哪一天：某个交易日的股票数
 // 不到之前几天最大值的 90%，就当同步还没完成，再往前找一天——同步进行到一半时也不会拿半截行情去选股。
 func (s *Server) latestDataDate(ctx context.Context) (string, error) {
-	today := s.now().Format("2006-01-02")
+	today := s.now().In(shanghai).Format(time.DateOnly)
 	var rows []struct {
 		TradeDate string
 		N         int64
@@ -184,7 +187,7 @@ func (s *Server) latestDataDate(ctx context.Context) (string, error) {
 	}
 	// 最近 30 天没有日线（很久没同步的库）：退回库里最新的一天
 	var last string
-	if err := s.DB.WithContext(ctx).Model(&database.DailyBar{}).Select("COALESCE(MAX(trade_date), '')").Scan(&last).Error; err != nil {
+	if err := s.DB.WithContext(ctx).Model(&database.DailyBar{}).Where("trade_date <= ?", today).Select("COALESCE(MAX(trade_date), '')").Scan(&last).Error; err != nil {
 		return "", err
 	}
 	if last == "" {
@@ -198,6 +201,35 @@ func weekOf(date string) string {
 	t, _ := time.ParseInLocation("2006-01-02", date, time.Local)
 	y, w := t.ISOWeek()
 	return fmt.Sprintf("%d-W%02d", y, w)
+}
+
+// 周度选股统一按北京时间收盘。服务运行在其他时区时也使用相同的决策日。
+var shanghai = time.FixedZone("Asia/Shanghai", 8*60*60)
+
+type weeklyDecision struct {
+	week, date, today string
+	closed            bool
+}
+
+func (s *Server) currentWeeklyDecision(ctx context.Context) (weeklyDecision, error) {
+	now := s.now().In(shanghai)
+	today := now.Format(time.DateOnly)
+	date, err := s.weeklyDecisionDate(ctx, now)
+	return weeklyDecision{week: weekOf(today), date: date, today: today,
+		closed: date != "" && (date < today || (date == today && now.Hour() >= 15))}, err
+}
+
+func (d weeklyDecision) waitReason(dataDate string) string {
+	switch {
+	case d.date == "":
+		return "本周休市，本周没有周度推荐"
+	case !d.closed:
+		return fmt.Sprintf("请等本周最后一个交易日（%s）收盘行情到齐后再生成推荐", d.date)
+	case dataDate != d.date:
+		return fmt.Sprintf("本周最后一个交易日（%s）的收盘行情尚未到齐，当前日线截至 %s", d.date, dataDate)
+	default:
+		return ""
+	}
 }
 
 // RunStrategyInternal 生成一期推荐（幂等：同策略同周已存在则直接返回）。
@@ -225,22 +257,22 @@ func (s *Server) RunStrategyInternal(ctx context.Context, strategyCode string) (
 	}
 	week := weekOf(dataDate)
 
-	// 幂等检查
-	existing, err := s.weekRecommendCount(ctx, st.ID, week)
-	if err != nil {
-		return nil, err
+	if st.Rebalance != RebalanceMonthly {
+		decision, err := s.currentWeeklyDecision(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if reason := decision.waitReason(dataDate); reason != "" {
+			return &RunResult{Week: decision.week, DataDate: dataDate, Skipped: reason}, nil
+		}
 	}
-	if existing > 0 {
-		var runID int64
-		s.DB.WithContext(ctx).Model(&database.Recommendation{}).
-			Where("strategy_id = ? AND week = ?", st.ID, week).Limit(1).Pluck("run_id", &runID)
-		return &RunResult{RunID: runID, Week: week, Recommended: existing, DataDate: dataDate,
-			Skipped: "本周推荐已存在"}, nil
+	db := s.DB.WithContext(ctx)
+	if existing, err := existingList(db, &st, week, dataDate); err != nil || existing != nil {
+		return existing, err
 	}
 
 	// 月度调仓策略：只在每月最后一个交易日生成，平时返回最近一期
-	if def := StockStrategyByCode(st.Code); def != nil && def.Rebalance == RebalanceMonthly &&
-		!s.IsLastTradeDayOfMonth(ctx, dataDate) {
+	if st.Rebalance == RebalanceMonthly && !s.IsLastTradeDayOfMonth(ctx, dataDate) {
 		var lastWeek string
 		s.DB.WithContext(ctx).Model(&database.Recommendation{}).
 			Where("strategy_id = ?", st.ID).Order("week DESC").Limit(1).Pluck("week", &lastWeek)
@@ -283,6 +315,25 @@ func (s *Server) weekRecommendCount(ctx context.Context, strategyID int64, week 
 	return int(n), err
 }
 
+// 已发布的周度名单必须来自本周决策日；旧版本可能留下同周早些时候的运行。
+func existingList(db *gorm.DB, st *database.Strategy, week, date string) (*RunResult, error) {
+	var saved struct {
+		RunID int64
+		Count int
+	}
+	q := db.Model(&database.Recommendation{}).
+		Select("COALESCE(MAX(run_id), 0) AS run_id, COUNT(*) AS count").
+		Where("recommendations.strategy_id = ? AND recommendations.week = ?", st.ID, week)
+	if st.Rebalance != RebalanceMonthly {
+		q = q.Joins("JOIN strategy_runs r ON r.id = recommendations.run_id").
+			Where("r.status = 'success' AND r.detail->>'data_date' = ?", date)
+	}
+	if err := q.Scan(&saved).Error; err != nil || saved.RunID == 0 {
+		return nil, err
+	}
+	return &RunResult{RunID: saved.RunID, Week: week, Recommended: saved.Count, DataDate: date, Skipped: "本周推荐已存在"}, nil
+}
+
 // nextMonthEndDate 下一个"每月最后一个交易日"（含 dataDate 当天）。
 func (s *Server) nextMonthEndDate(ctx context.Context, dataDate string) string {
 	t, _ := time.ParseInLocation("2006-01-02", dataDate, time.Local)
@@ -307,22 +358,17 @@ func (s *Server) runStockStrategy(ctx context.Context, st *database.Strategy, de
 	if err := s.DB.WithContext(ctx).Create(&run).Error; err != nil {
 		return nil, err
 	}
-	log := s.Log.With("run_id", run.ID, "week", week, "strategy", st.Code)
+	log := s.Log.With("actor", serviceauth.Actor(ctx), "run_id", run.ID, "week", week, "strategy", st.Code)
 
-	finish := func(detail map[string]any, runErr error) {
-		status := "success"
-		if runErr != nil {
-			status = "failed"
-			detail = map[string]any{"error": runErr.Error()}
-			log.Error("strategy run failed", "error", runErr)
-		}
-		patch := map[string]any{"status": status, "finished_at": time.Now()}
-		if b, e := json.Marshal(detail); e == nil {
-			patch["detail"] = string(b)
-		}
-		if err := s.DB.Model(&database.StrategyRun{}).Where("id = ?", run.ID).Updates(patch).Error; err != nil {
+	fail := func(runErr error) (*RunResult, error) {
+		log.Error("strategy run failed", "error", runErr)
+		detail, _ := json.Marshal(map[string]string{"error": runErr.Error()})
+		if err := s.DB.Model(&run).Updates(map[string]any{
+			"status": "failed", "finished_at": time.Now(), "detail": string(detail),
+		}).Error; err != nil {
 			log.Warn("update run failed", "error", err)
 		}
+		return nil, runErr
 	}
 
 	params := json.RawMessage(st.Params)
@@ -337,8 +383,7 @@ func (s *Server) runStockStrategy(ctx context.Context, st *database.Strategy, de
 		var err error
 		selected, mlMeta, err = s.RunMLStrategy(ctx, st.Code, week, dataDate, params)
 		if err != nil {
-			finish(nil, err)
-			return nil, err
+			return fail(err)
 		}
 		poolSize = -1 // ML 流程内部自行加载数据，池规模不在 detail 里重复统计
 	case def != nil:
@@ -348,19 +393,16 @@ func (s *Server) runStockStrategy(ctx context.Context, st *database.Strategy, de
 			var err error
 			basics, bDate, err = s.latestBasicsOnOrBefore(ctx, dataDate)
 			if err != nil {
-				finish(nil, err)
-				return nil, err
+				return fail(err)
 			}
 			if len(basics) == 0 {
 				err := errors.New(s.basicsMissingMsg())
-				finish(nil, err)
-				return nil, err
+				return fail(err)
 			}
 			if !basicsFresh(bDate, dataDate) {
 				msg := fmt.Sprintf("每日指标截面过旧：行情截至 %s，库里最新的截面是 %s（超过 %d 天）。"+
 					"系统每半小时自动补一期，也可到「运行状态」页点「每日指标」", dataDate, bDate, basicsMaxStaleDays)
-				finish(nil, errors.New(msg))
-				return nil, errors.New(msg)
+				return fail(errors.New(msg))
 			}
 			detail["basics_date"] = bDate
 			if bDate < dataDate {
@@ -377,8 +419,9 @@ func (s *Server) runStockStrategy(ctx context.Context, st *database.Strategy, de
 	}
 
 	// buy_price 留 0：下一交易日开盘（前复权）由绩效跟踪任务回填（口径文档第 3 节）
+	recs := make([]database.Recommendation, 0, len(selected))
 	for i := range selected {
-		rec := database.Recommendation{
+		recs = append(recs, database.Recommendation{
 			RunID:      run.ID,
 			StrategyID: st.ID,
 			Week:       week,
@@ -386,20 +429,49 @@ func (s *Server) runStockStrategy(ctx context.Context, st *database.Strategy, de
 			Score:      selected[i].Score,
 			Factors:    fmtFactorJSON(selected[i].Factors),
 			PriceAtRec: selected[i].PriceAtRec,
-		}
-		if err := s.DB.WithContext(ctx).Create(&rec).Error; err != nil {
-			finish(nil, err)
-			return nil, err
-		}
+		})
 	}
 	detail["pool"], detail["selected"] = poolSize, len(selected)
 	if mlMeta != nil {
 		detail["ml"] = mlMeta
 	}
-	finish(detail, nil)
-	log.Info("strategy run finished", "selected", len(selected), "algo", st.Code)
-
-	return &RunResult{RunID: run.ID, Week: week, Recommended: len(selected), DataDate: dataDate, Note: note}, nil
+	payload, err := json.Marshal(detail)
+	if err != nil {
+		return fail(err)
+	}
+	res := &RunResult{RunID: run.ID, Week: week, Recommended: len(recs), DataDate: dataDate, Note: note}
+	err = s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// 手动与定时可以同时算分，发布时按策略串行。读者只会看到完整的一期。
+		if err := tx.Exec("SELECT id FROM strategies WHERE id = ? FOR UPDATE", st.ID).Error; err != nil {
+			return err
+		}
+		existing, err := existingList(tx, st, week, dataDate)
+		if err != nil {
+			return err
+		}
+		if existing != nil {
+			res = existing
+			return tx.Delete(&run).Error // 另一入口已经发布，复用它的运行记录
+		}
+		if st.Rebalance != RebalanceMonthly {
+			if err := tx.Where("strategy_id = ? AND week = ?", st.ID, week).Delete(&database.Recommendation{}).Error; err != nil {
+				return err
+			}
+		}
+		if len(recs) > 0 {
+			if err := tx.CreateInBatches(recs, 200).Error; err != nil {
+				return err
+			}
+		}
+		return tx.Model(&run).Updates(map[string]any{
+			"status": "success", "finished_at": time.Now(), "detail": string(payload),
+		}).Error
+	})
+	if err != nil {
+		return fail(err)
+	}
+	log.Info("strategy run finished", "selected", res.Recommended, "algo", st.Code)
+	return res, nil
 }
 
 // newScoreCtxNoRank 只做股票池过滤、不算分位（等权多因子自己会算）。
@@ -423,12 +495,14 @@ func (s *Server) RunDueStrategies(ctx context.Context) ([]RunResult, error) {
 		return nil, err
 	}
 	week := weekOf(dataDate)
-	// 今天是决策日、行情却还没到齐：说不清楚就走了的话，这一期的推荐就悄无声息地没有了
-	if today := s.now().Format("2006-01-02"); dataDate < today &&
-		(s.IsLastTradeDayOfWeek(ctx, today) || s.IsLastTradeDayOfMonth(ctx, today)) {
-		msg := fmt.Sprintf("今天是决策日，但行情还没同步到今天（日线截至 %s），本期推荐没有生成；同步完成后请在「运行状态」页手动运行", dataDate)
+	decision, err := s.currentWeeklyDecision(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if dataDate < decision.today && (decision.today == decision.date || s.IsLastTradeDayOfMonth(ctx, decision.today)) {
+		msg := fmt.Sprintf("今天是决策日，但行情还没同步到今天（日线截至 %s），请在收盘行情到齐后运行", dataDate)
 		s.Log.Warn("decision day but today's bars are not ready", "data_date", dataDate)
-		return []RunResult{{Week: weekOf(today), DataDate: dataDate, Skipped: msg}}, nil
+		return []RunResult{{Week: decision.week, DataDate: dataDate, Skipped: msg}}, nil
 	}
 
 	var sts []database.Strategy
@@ -440,22 +514,22 @@ func (s *Server) RunDueStrategies(ctx context.Context) ([]RunResult, error) {
 		def *StockStrategyDef
 	}
 	var dues []due
-	lastOfWeek := s.IsLastTradeDayOfWeek(ctx, dataDate)
+	weeklyReady := decision.waitReason(dataDate) == ""
 	lastOfMonth := s.IsLastTradeDayOfMonth(ctx, dataDate)
 	for _, st := range sts {
 		def := StockStrategyByCode(st.Code)
 		if IsMLStrategy(st.Code) || (def != nil && !def.Scheduled) {
 			continue
 		}
-		monthly := def != nil && def.Rebalance == RebalanceMonthly
-		if (monthly && !lastOfMonth) || (!monthly && !lastOfWeek) {
+		monthly := st.Rebalance == RebalanceMonthly
+		if (monthly && !lastOfMonth) || (!monthly && !weeklyReady) {
 			continue
 		}
-		n, err := s.weekRecommendCount(ctx, st.ID, week)
+		existing, err := existingList(s.DB.WithContext(ctx), &st, week, dataDate)
 		if err != nil {
 			return nil, err
 		}
-		if n > 0 {
+		if existing != nil {
 			continue // 本周已生成
 		}
 		dues = append(dues, due{st, def})

@@ -1,6 +1,7 @@
 package strategy
 
 import (
+	"context"
 	"math"
 	"testing"
 )
@@ -97,5 +98,48 @@ func TestFillPrevClose(t *testing.T) {
 	}
 	if rows[3].PreClose != 0 || rows[4].PreClose != 5 {
 		t.Fatalf("B 的昨收: %v %v", rows[3].PreClose, rows[4].PreClose)
+	}
+}
+
+// 两笔交易之间有空档。起点和末点都缺指数报价，末点要用空档中的最新收盘。
+func TestLimitUpCurveOnSellDate(t *testing.T) {
+	s, rollback := openTestTx(t)
+	defer rollback()
+	for _, table := range []string{"trade_calendar", "daily_bars", "index_bars", "stocks"} {
+		if err := s.DB.Exec("CREATE TEMP TABLE " + table + " AS SELECT * FROM " + table + " WITH NO DATA").Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, sql := range []string{
+		`INSERT INTO trade_calendar (date, is_open) VALUES ('2024-01-05',true),('2024-01-08',true),
+		 ('2024-01-09',true),('2024-01-10',true),('2024-01-11',true)`,
+		`INSERT INTO daily_bars (stock_code,trade_date,open,low,close,pre_close) VALUES
+		 ('600001','2024-01-05',10,10,11,10), ('600001','2024-01-08',11,11,11,11),
+		 ('600001','2024-01-09',12,12,12.1,11), ('600001','2024-01-10',12,12,12,12.1),
+		 ('600001','2024-01-11',12.6,12.6,12.6,12)`,
+		`INSERT INTO index_bars (index_code,trade_date,close) VALUES ('000300','2024-01-04',100),
+		 ('000300','2024-01-09',105), ('000300','2024-01-10',110)`,
+	} {
+		if err := s.DB.Exec(sql).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	res, err := s.LimitUpBacktestNow(context.Background(), "first", "2024-01-05", "2024-01-11", 5)
+	if err != nil || !res.OK || res.Trades != 2 || res.Days != 2 || len(res.Curve) != 3 {
+		t.Fatalf("首板回测结果有误：%+v %v", res, err)
+	}
+	firstSale := 12.0/11 - 0.001
+	want := []EquityPoint{
+		{Date: "2024-01-08", Strategy: 1, Benchmark: 1},
+		{Date: "2024-01-09", Strategy: firstSale, Benchmark: 1.05},
+		{Date: "2024-01-11", Strategy: firstSale * (12.6/12 - 0.001), Benchmark: 1.10},
+	}
+	for i, pt := range res.Curve {
+		if pt.Date != want[i].Date || math.Abs(pt.Strategy-want[i].Strategy) > 1e-10 || pt.Benchmark != want[i].Benchmark {
+			t.Fatalf("曲线第 %d 点为 %+v，期望 %+v", i, pt, want[i])
+		}
+	}
+	if math.Abs(res.BenchmarkReturn-10) > 1e-10 {
+		t.Fatalf("同期沪深300为 %v，期望 10%%", res.BenchmarkReturn)
 	}
 }

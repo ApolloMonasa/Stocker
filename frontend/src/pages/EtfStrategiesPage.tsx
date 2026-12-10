@@ -3,7 +3,7 @@ import { Alert, Button, Card, Col, Drawer, Empty, InputNumber, Row, Segmented, S
 import dayjs from 'dayjs'
 import { useQuery } from '@tanstack/react-query'
 import { fetchEtfStrategy, fetchGridPlan } from '../api/client'
-import { useStrategies } from '../api/strategies'
+import { benchmarkName, useStrategies } from '../api/strategies'
 import type { EtfSignal, EtfStrategyDetail, EtfSwitch, GridPlan, StrategyInfo } from '../api/types'
 import { fmtAmountWan, fmtPct, fmtPrice, pctColor } from '../utils/format'
 import NavChart from '../components/NavChart'
@@ -17,9 +17,9 @@ const KIND_LABEL: Record<string, string> = {
 }
 
 const RANGES = [
-  { label: '近 3 月', days: 90 },
-  { label: '近 1 年', days: 365 },
-  { label: '近 3 年', days: 1095 },
+  { label: '近 3 月', value: 90 },
+  { label: '近 1 年', value: 365 },
+  { label: '近 3 年', value: 1095 },
 ]
 
 // 目标持仓的一句话描述，如「国债ETF 100%」或「沪深300ETF 30% + 十年国债ETF 40% + …」
@@ -144,7 +144,7 @@ export default function EtfStrategiesPage() {
               </Col>
               <Col span={8}>
                 <Statistic
-                  title="同期沪深300"
+                  title={`同期${benchmarkName(s)}`}
                   value={s.backtest_year?.ok ? fmtPct(s.backtest_year.benchmark_return) : '—'}
                   valueStyle={{ fontSize: 18, color: s.backtest_year?.ok ? pctColor(s.backtest_year.benchmark_return) : undefined }}
                 />
@@ -215,7 +215,7 @@ function EtfDetail({
 
       <Space wrap>
         <span>回测区间：</span>
-        <Segmented options={RANGES} value={RANGES.find((r) => r.days === days)} onChange={(v) => onDays((v as (typeof RANGES)[number]).days)} />
+        <Segmented options={RANGES} value={days} onChange={onDays} />
       </Space>
       {bt && !bt.ok && <Alert type="warning" showIcon message={bt.message || '回测失败'} />}
       {bt?.ok && (
@@ -232,14 +232,14 @@ function EtfDetail({
             </Col>
             <Col xs={12} md={6}>
               <Statistic
-                title="同期沪深300"
+                title={`同期${benchmarkName(def)}`}
                 value={fmtPct(bt.benchmark_return)}
                 valueStyle={{ color: pctColor(bt.benchmark_return) }}
               />
             </Col>
           </Row>
-          <PhaseRange returns={bt.phase_returns} label={RANGES.find((r) => r.days === days)?.label ?? ''} />
-          <NavChart curve={bt.equity_curve} strategyName={def.name} />
+          <PhaseRange returns={bt.phase_returns} label={RANGES.find((r) => r.value === days)?.label ?? ''} />
+          <NavChart curve={bt.equity_curve} strategyName={def.name} benchmarkName={benchmarkName(def)} />
         </>
       )}
       {loading && !bt && <Empty description="回测计算中…" image={Empty.PRESENTED_IMAGE_SIMPLE} />}

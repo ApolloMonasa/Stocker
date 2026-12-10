@@ -73,15 +73,17 @@ message Recommendation {
   double score = 4; // 综合分
   repeated FactorScore factors = 5;
   double price_at_rec = 6; // 推荐日收盘（前复权）
-  double ret_week = 7; // tracked=false 时无意义
-  double ret_month = 8;
-  double ret_to_date = 9;
+  optional double ret_week = 7; // tracked=false 时无意义
+  optional double ret_month = 8;
+  optional double ret_to_date = 9;
   bool tracked = 10;
 }
 
 message GetRecommendationsResponse {
   string week = 1;
   repeated Recommendation recommendations = 2; // 按综合分倒序
+  string decision_date = 3; // 生成本期名单使用的收盘行情日期
+  string buy_date = 4; // 绩效跟踪的开盘买入基准日
 }
 
 message WeekPerformance {
@@ -373,7 +375,7 @@ message RunLimitUpBacktestResponse {
   bool ok = 1;
   string message = 2;
   string variant = 3;
-  repeated EquityPoint equity_curve = 4; // 按买入日
+  repeated EquityPoint equity_curve = 4; // 首个买入日为起点，收益记在卖出日
   int32 trades = 5;
   int32 days = 6; // 有成交的买入日数
   double avg_ret = 7; // 单笔毛收益均值 %

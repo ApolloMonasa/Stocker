@@ -15,13 +15,13 @@ import (
 	"time"
 
 	"github.com/robfig/cron/v3"
-	"google.golang.org/grpc"
 
 	"stocker/backend/internal/strategy"
 	"stocker/backend/pkg/config"
 	"stocker/backend/pkg/database"
 	"stocker/backend/pkg/logger"
 	pb "stocker/backend/pkg/proto/strategy/v1"
+	"stocker/backend/pkg/serviceauth"
 )
 
 func main() {
@@ -37,7 +37,7 @@ func main() {
 		log.Fatalf("apply timezone: %v", err)
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(serviceauth.WithSystem(context.Background()), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
 	db, err := database.Open(ctx, logg, cfg.DatabaseURL)
@@ -68,7 +68,10 @@ func main() {
 	if err != nil {
 		log.Fatalf("listen %s: %v", cfg.GRPCAddr, err)
 	}
-	gs := grpc.NewServer()
+	gs, err := serviceauth.NewServer("strategy", logg)
+	if err != nil {
+		log.Fatalf("load service identity: %v", err)
+	}
 	pb.RegisterStrategyServiceServer(gs, srv)
 
 	startCrons(ctx, logg, srv, cfg)
@@ -97,7 +100,7 @@ func startCrons(ctx context.Context, logg *slog.Logger, srv *strategy.Server, cf
 		if ctx.Err() != nil {
 			return
 		}
-		bgCtx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
+		bgCtx, cancel := context.WithTimeout(ctx, 20*time.Minute)
 		defer cancel()
 		res, err := srv.RunDueStrategies(bgCtx)
 		if err != nil {
@@ -119,7 +122,7 @@ func startCrons(ctx context.Context, logg *slog.Logger, srv *strategy.Server, cf
 		if ctx.Err() != nil {
 			return
 		}
-		bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		bgCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 		defer cancel()
 		if _, err := srv.TrackRecommendationsNow(bgCtx); err != nil {
 			logg.Error("scheduled track failed", "error", err)

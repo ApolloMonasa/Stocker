@@ -590,41 +590,33 @@ func (s *Server) OptimizePortfolioNow(ctx context.Context, p OptimizeParams) (*O
 		SubsetsEvaluated: subsets,
 	}
 
-	// 手数（真实价格）
-	var amounts []float64
+	// 保留按预算分配的整手股数，金额由股数乘现价得到。
+	total := 0.0
+	for a, i := range chosen {
+		asset := PortfolioAsset{
+			Code: codes[i], Name: names[codes[i]], Industry: industries[codes[i]],
+			Weight: w[a], Price: rawPrices[codes[i]], ExpRetWeek: muK[a], ShortSample: shortFlags[i],
+		}
+		if p.Budget > 0 {
+			if asset.Price <= 0 {
+				return nil, fmt.Errorf("股票 %s 缺少有效收盘价", asset.Code)
+			}
+			lotCost := asset.Price * optLotSize
+			asset.Shares = int64(math.Floor(w[a]*p.Budget/lotCost)) * optLotSize
+			asset.Amount = float64(asset.Shares) * asset.Price
+			total += asset.Amount
+		}
+		res.Assets = append(res.Assets, asset)
+	}
 	if p.Budget > 0 {
-		amounts = make([]float64, k)
-		for a, i := range chosen {
-			price := rawPrices[codes[i]]
-			shares := int64(math.Floor(w[a]*p.Budget/price/optLotSize)) * optLotSize
-			amounts[a] = float64(shares) * price
-		}
-		total := 0.0
-		for _, amt := range amounts {
-			total += amt
-		}
-		for a, i := range chosen {
-			res.Assets = append(res.Assets, PortfolioAsset{
-				Code: codes[i], Name: names[codes[i]], Industry: industries[codes[i]],
-				Weight: w[a], Price: rawPrices[codes[i]], Shares: int64(amounts[a] / rawPrices[codes[i]]),
-				Amount: amounts[a], ActualWeight: ternaryF(total > 0, amounts[a]/total, 0),
-				ExpRetWeek: muK[a], ShortSample: shortFlags[i],
-			})
-		}
 		res.CashLeft = p.Budget - total
-		// 整手后实际组合指标（用实际权重重算，诚实呈现取整偏离）
-		aw := make([]float64, k)
-		for a := range aw {
-			aw[a] = ternaryF(total > 0, amounts[a]/total, w[a])
-		}
-		res.ExpRetAnnual, res.VolAnnual, res.Sharpe = portStats(aw, muK, sigK, rfAnn)
-	} else {
-		for a, i := range chosen {
-			res.Assets = append(res.Assets, PortfolioAsset{
-				Code: codes[i], Name: names[codes[i]], Industry: industries[codes[i]],
-				Weight: w[a], Price: rawPrices[codes[i]],
-				ExpRetWeek: muK[a], ShortSample: shortFlags[i],
-			})
+		if total > 0 {
+			aw := make([]float64, k)
+			for a := range res.Assets {
+				aw[a] = res.Assets[a].Amount / total
+				res.Assets[a].ActualWeight = aw[a]
+			}
+			res.ExpRetAnnual, res.VolAnnual, res.Sharpe = portStats(aw, muK, sigK, rfAnn)
 		}
 	}
 	sort.Slice(res.Assets, func(a, b int) bool { return res.Assets[a].Weight > res.Assets[b].Weight })
@@ -688,11 +680,4 @@ func (s *Server) loadNames(ctx context.Context, codes []string) (names, industri
 		industries[st.Code] = st.Industry
 	}
 	return
-}
-
-func ternaryF(cond bool, a, b float64) float64 {
-	if cond {
-		return a
-	}
-	return b
 }

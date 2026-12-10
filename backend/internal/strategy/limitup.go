@@ -255,7 +255,7 @@ func (s *Server) LimitUps(ctx context.Context, date string) ([]LimitUpItem, stri
 type LimitUpBacktest struct {
 	OK              bool
 	Message         string
-	Curve           []EquityPoint // 买入日的净值
+	Curve           []EquityPoint // 首个买入日以 1 起算，此后按卖出日记录已实现收益
 	Trades          int           // 成交笔数
 	Days            int           // 有成交的买入日数
 	AvgRet          float64       // 单笔毛收益均值（%）
@@ -375,20 +375,9 @@ func (s *Server) LimitUpBacktestNow(ctx context.Context, variant, start, end str
 		Order("date ASC").Pluck("date", &dates).Error; err != nil {
 		return nil, err
 	}
-	var benchRows []database.IndexBar
-	if err := s.DB.WithContext(ctx).
-		Where("index_code = ? AND trade_date BETWEEN ? AND ?", adapterIndexCSI300, start, end).
-		Order("trade_date ASC").Find(&benchRows).Error; err != nil {
-		return nil, err
-	}
-	benchOf := make(map[string]float64, len(benchRows))
-	for _, b := range benchRows {
-		benchOf[b.TradeDate] = b.Close
-	}
-
 	out := &LimitUpBacktest{}
 	fee := feeBps / 10000
-	nav, bench0 := 1.0, 0.0
+	nav := 1.0
 	var sumRet float64
 	wins := 0
 	for i := 0; i+2 < len(dates); i++ {
@@ -447,19 +436,38 @@ func (s *Server) LimitUpBacktestNow(ctx context.Context, variant, start, end str
 		sumRet += sum
 		out.Trades += len(rets)
 		out.Days++
+		if len(out.Curve) == 0 {
+			out.Curve = append(out.Curve, EquityPoint{Date: d1, Strategy: nav})
+		}
 		nav *= 1 + avg - 2*fee
-		if bench0 == 0 && benchOf[d1] > 0 {
-			bench0 = benchOf[d1]
-		}
-		bnav := 1.0
-		if bench0 > 0 && benchOf[d1] > 0 {
-			bnav = benchOf[d1] / bench0
-		}
-		out.Curve = append(out.Curve, EquityPoint{Date: d1, Strategy: nav, Benchmark: bnav})
+		out.Curve = append(out.Curve, EquityPoint{Date: d2, Strategy: nav})
 	}
 	if out.Trades == 0 || len(out.Curve) == 0 {
 		out.Message = "区间内没有可成交的信号"
 		return out, nil
+	}
+	// 起点缺报价时也要找到之前最近的收盘。成交之间可能相隔多天，
+	// 所以对每个曲线日期使用截至当天的最后一条有效报价。
+	var quotes []database.IndexBar
+	err := s.DB.WithContext(ctx).Raw(`
+		SELECT trade_date, close FROM index_bars
+		WHERE index_code = ? AND close > 0 AND trade_date BETWEEN
+			(SELECT MAX(trade_date) FROM index_bars WHERE index_code = ? AND close > 0 AND trade_date <= ?)
+			AND ? ORDER BY trade_date`, adapterIndexCSI300, adapterIndexCSI300,
+		out.Curve[0].Date, out.Curve[len(out.Curve)-1].Date).Scan(&quotes).Error
+	if err != nil {
+		return nil, err
+	}
+	if len(quotes) == 0 {
+		out.Message = "首个买入日及之前缺少沪深300收盘价，请先同步指数"
+		return out, nil
+	}
+	q := 0
+	for i, pt := range out.Curve {
+		for q+1 < len(quotes) && quotes[q+1].TradeDate <= pt.Date {
+			q++
+		}
+		out.Curve[i].Benchmark = quotes[q].Close / quotes[0].Close
 	}
 	stats := btStats(out.Curve, s.Cfg.RFAnnual)
 	out.OK = true

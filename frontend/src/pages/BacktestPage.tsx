@@ -2,9 +2,9 @@ import { useState } from 'react'
 import { Alert, Button, Card, Col, DatePicker, Divider, InputNumber, Row, Select, Space, Statistic, Tag, Typography } from 'antd'
 import { PlayCircleOutlined } from '@ant-design/icons'
 import dayjs, { type Dayjs } from 'dayjs'
-import { useQuery } from '@tanstack/react-query'
+import { useMutation } from '@tanstack/react-query'
 import { fetchBacktest } from '../api/client'
-import { useStrategies } from '../api/strategies'
+import { benchmarkName, useStrategies } from '../api/strategies'
 import { fmtPct, pctColor } from '../utils/format'
 import NavChart from '../components/NavChart'
 import RiskNote from '../components/RiskNote'
@@ -16,23 +16,25 @@ export default function BacktestPage() {
   const [end, setEnd] = useState<Dayjs | null>(null)
   const [topN, setTopN] = useState<number | null>(10)
   const [strategy, setStrategy] = useState('multi_factor')
-  const [queryKey, setQueryKey] = useState(0)
+  const [hasRun, setHasRun] = useState(false)
 
   const def = strategies.byCode(strategy)
   const isEtf = def?.kind === 'etf' || strategy.startsWith('etf_')
 
-  const btQuery = useQuery({
-    queryKey: ['backtest', queryKey],
-    enabled: queryKey > 0,
-    queryFn: async () => {
-      const params: Record<string, string> = { strategy }
-      if (start) params.start_date = start.format('YYYY-MM-DD')
-      if (end) params.end_date = end.format('YYYY-MM-DD')
-      if (topN && !isEtf) params.top_n = String(topN)
-      return fetchBacktest(params)
-    },
-  })
-  const report = btQuery.data
+  const benchmark = benchmarkName(def)
+
+  const backtest = useMutation({ mutationFn: fetchBacktest })
+  const report = backtest.data
+  const needsRerun = hasRun && backtest.isIdle
+
+  function runBacktest() {
+    const params: Record<string, string> = { strategy }
+    if (start) params.start_date = start.format('YYYY-MM-DD')
+    if (end) params.end_date = end.format('YYYY-MM-DD')
+    if (topN && !isEtf) params.top_n = String(topN)
+    setHasRun(true)
+    backtest.mutate(params)
+  }
 
   // 下拉选项：选股类按类别分组，ETF 类单独一组
   const options = [
@@ -53,28 +55,52 @@ export default function BacktestPage() {
             <span>策略：</span>
             <Select<string>
               value={strategy}
-              onChange={setStrategy}
+              onChange={(value) => {
+                setStrategy(value)
+                backtest.reset()
+              }}
               showSearch
               optionFilterProp="label"
               style={{ minWidth: 220 }}
               options={options}
             />
             <span>起始：</span>
-            <DatePicker value={start} onChange={setStart} allowClear={false} />
+            <DatePicker
+              value={start}
+              onChange={(value) => {
+                setStart(value)
+                backtest.reset()
+              }}
+              allowClear={false}
+            />
             <span>截止：</span>
-            <DatePicker value={end} onChange={setEnd} placeholder="至今" />
+            <DatePicker
+              value={end}
+              onChange={(value) => {
+                setEnd(value)
+                backtest.reset()
+              }}
+              placeholder="至今"
+            />
             {!isEtf && (
               <>
                 <span>持仓数：</span>
-                <InputNumber min={5} max={50} value={topN} onChange={setTopN} style={{ width: 80 }} />
+                <InputNumber
+                  min={5} max={50} value={topN}
+                  onChange={(value) => {
+                    setTopN(value)
+                    backtest.reset()
+                  }}
+                  style={{ width: 80 }}
+                />
               </>
             )}
             <Button
               type="primary"
               ghost
               icon={<PlayCircleOutlined />}
-              loading={btQuery.isFetching}
-              onClick={() => setQueryKey((k) => k + 1)}
+              loading={backtest.isPending}
+              onClick={runBacktest}
             >
               运行回测
             </Button>
@@ -88,7 +114,9 @@ export default function BacktestPage() {
             )}
             <RiskNote risk={def?.risk} />
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              {isEtf
+              {def?.category === 'grid'
+                ? '网格策略按区间首日开盘价建仓，基准按同一开盘价买入并持有该 ETF。'
+                : isEtf
                 ? 'ETF 策略：收盘出信号、次日开盘成交（目标里有 ETF 停牌或开盘封板的，整次换仓顺延到下一交易日），空仓收益记 0，单边费率 5bps；净值从区间首个交易日的收盘起算'
                 : '选股策略：决策日收盘选股、下一交易日开盘调仓，单边费率 5bps（只按实际成交的金额算）。logreg / gbdt 为 walk-forward 回测（每 13 周重训），耗时数分钟'}
             </Typography.Text>
@@ -102,9 +130,9 @@ export default function BacktestPage() {
         </Card>
       </Col>
 
-      {btQuery.error && (
+      {backtest.error && (
         <Col span={24}>
-          <Alert type="error" showIcon message={backtestError(btQuery.error)} />
+          <Alert type="error" showIcon message={backtestError(backtest.error)} />
         </Col>
       )}
 
@@ -114,82 +142,91 @@ export default function BacktestPage() {
         </Col>
       )}
 
-      <Col span={24}>
-        <Card>
-          <Row gutter={16}>
-            <Col xs={12} md={4}>
-              <Statistic
-                title="总收益"
-                value={report?.ok ? fmtPct(report.total_return) : '—'}
-                valueStyle={{ color: report?.ok ? pctColor(report.total_return) : undefined }}
-              />
-            </Col>
-            <Col xs={12} md={4}>
-              <Statistic
-                title="年化收益"
-                value={report?.ok ? fmtPct(report.annual_return) : '—'}
-                valueStyle={{ color: report?.ok ? pctColor(report.annual_return) : undefined }}
-              />
-            </Col>
-            <Col xs={12} md={4}>
-              <Statistic title="最大回撤" value={report?.ok ? `-${report.max_drawdown.toFixed(1)}%` : '—'} />
-            </Col>
-            <Col xs={12} md={4}>
-              <Statistic title="周度胜率" value={report?.ok ? `${(report.win_rate * 100).toFixed(1)}%` : '—'} />
-            </Col>
-            <Col xs={12} md={4}>
-              <Statistic
-                title="沪深300 同期"
-                value={report?.ok ? fmtPct(report.benchmark_return) : '—'}
-                valueStyle={{ color: report?.ok ? pctColor(report.benchmark_return) : undefined }}
-              />
-            </Col>
-            <Col xs={12} md={4}>
-              <Statistic title="超额收益" value={report?.ok ? fmtPct(report.total_return - report.benchmark_return) : '—'} />
-            </Col>
-            <Col xs={12} md={4}>
-              <Statistic
-                title="年化夏普"
-                value={report?.ok && Number.isFinite(report.sharpe) ? report.sharpe.toFixed(2) : '—'}
-              />
-            </Col>
-          </Row>
-          {report?.ok && report.random_returns && report.random_returns.length > 0 && (
-            <>
-              <Divider style={{ margin: '16px 0 12px' }} />
-              <Space wrap size="large" align="start">
-                <Statistic
-                  title={`换一批股票（${report.random_returns.length} 次随机）`}
-                  value={`${fmtPct(report.random_returns[0])} ~ ${fmtPct(report.random_returns[report.random_returns.length - 1])}`}
-                />
-                <Statistic title="随机中位数" value={fmtPct(report.random_returns[Math.floor(report.random_returns.length / 2)])} />
-                <Typography.Text type="secondary" style={{ fontSize: 12, maxWidth: 560, display: 'inline-block', paddingTop: 4 }}>
-                  {randomVerdict(report.total_return, report.random_returns)}
+      {needsRerun ? (
+        <Col span={24}>
+          <Alert type="info" showIcon message="参数已更改，请重新运行回测。" />
+        </Col>
+      ) : (
+        <>
+          <Col span={24}>
+            <Card>
+              <Row gutter={16}>
+                <Col xs={12} md={4}>
+                  <Statistic
+                    title="总收益"
+                    value={report?.ok ? fmtPct(report.total_return) : '—'}
+                    valueStyle={{ color: report?.ok ? pctColor(report.total_return) : undefined }}
+                  />
+                </Col>
+                <Col xs={12} md={4}>
+                  <Statistic
+                    title="年化收益"
+                    value={report?.ok ? fmtPct(report.annual_return) : '—'}
+                    valueStyle={{ color: report?.ok ? pctColor(report.annual_return) : undefined }}
+                  />
+                </Col>
+                <Col xs={12} md={4}>
+                  <Statistic title="最大回撤" value={report?.ok ? `-${report.max_drawdown.toFixed(1)}%` : '—'} />
+                </Col>
+                <Col xs={12} md={4}>
+                  <Statistic title="周度胜率" value={report?.ok ? `${(report.win_rate * 100).toFixed(1)}%` : '—'} />
+                </Col>
+                <Col xs={12} md={4}>
+                  <Statistic
+                    title={`同期${benchmark}`}
+                    value={report?.ok ? fmtPct(report.benchmark_return) : '—'}
+                    valueStyle={{ color: report?.ok ? pctColor(report.benchmark_return) : undefined }}
+                  />
+                </Col>
+                <Col xs={12} md={4}>
+                  <Statistic title={`超额收益（相对${benchmark}）`} value={report?.ok ? fmtPct(report.total_return - report.benchmark_return) : '—'} />
+                </Col>
+                <Col xs={12} md={4}>
+                  <Statistic
+                    title="年化夏普"
+                    value={report?.ok && Number.isFinite(report.sharpe) ? report.sharpe.toFixed(2) : '—'}
+                  />
+                </Col>
+              </Row>
+              {report?.ok && report.random_returns && report.random_returns.length > 0 && (
+                <>
+                  <Divider style={{ margin: '16px 0 12px' }} />
+                  <Space wrap size="large" align="start">
+                    <Statistic
+                      title={`换一批股票（${report.random_returns.length} 次随机）`}
+                      value={`${fmtPct(report.random_returns[0])} ~ ${fmtPct(report.random_returns[report.random_returns.length - 1])}`}
+                    />
+                    <Statistic title="随机中位数" value={fmtPct(report.random_returns[Math.floor(report.random_returns.length / 2)])} />
+                    <Typography.Text type="secondary" style={{ fontSize: 12, maxWidth: 560, display: 'inline-block', paddingTop: 4 }}>
+                      {randomVerdict(report.total_return, report.random_returns)}
+                    </Typography.Text>
+                  </Space>
+                  <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', marginTop: 4 }}>
+                    对照口径：每个决策日从满足策略条件、进入排序的股票里随机抽取同样只数
+                    {report.random_candidates ? `（候选平均 ${report.random_candidates} 只）` : ''}，等权买入、同一套撮合与费率，重复 30 次。
+                  </Typography.Text>
+                </>
+              )}
+              {report?.ok && !isEtf && (
+                <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', marginTop: 8 }}>
+                  {matchNote(report.blocked_buys ?? 0, report.deferred_sells ?? 0)}
                 </Typography.Text>
-              </Space>
-              <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', marginTop: 4 }}>
-                对照口径：每个决策日从满足策略条件、进入排序的股票里随机抽取同样只数
-                {report.random_candidates ? `（候选平均 ${report.random_candidates} 只）` : ''}，等权买入、同一套撮合与费率，重复 30 次。
-              </Typography.Text>
-            </>
-          )}
-          {report?.ok && !isEtf && (
-            <Typography.Text type="secondary" style={{ fontSize: 12, display: 'block', marginTop: 8 }}>
-              {matchNote(report.blocked_buys ?? 0, report.deferred_sells ?? 0)}
-            </Typography.Text>
-          )}
-        </Card>
-      </Col>
+              )}
+            </Card>
+          </Col>
 
-      <Col span={24}>
-        <Card title="净值曲线（vs 沪深 300，起始=1）">
-          <NavChart
-            curve={report?.equity_curve}
-            strategyName={strategies.nameOf(strategy)}
-            emptyText={report?.ok === false ? '无法生成曲线' : '选择策略后点击「运行回测」'}
-          />
-        </Card>
-      </Col>
+          <Col span={24}>
+            <Card title={`净值曲线（对照：${benchmark}）`}>
+              <NavChart
+                curve={report?.equity_curve}
+                strategyName={strategies.nameOf(strategy)}
+                benchmarkName={benchmark}
+                emptyText={report?.ok === false ? '无法生成曲线' : '选择策略后点击「运行回测」'}
+              />
+            </Card>
+          </Col>
+        </>
+      )}
     </Row>
   )
 }

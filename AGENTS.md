@@ -16,7 +16,7 @@
 浏览器 → gateway(:8080 HTTP/REST) → gRPC → market-data(:9091) / strategy(:9092) → PostgreSQL(:5432)
 ```
 
-- **gateway**：对外唯一入口（gin），CORS、可选的注册 / 登录（`auth.go`：bcrypt + HMAC-SHA256 令牌，未登录回落 user_id=1，见 `docs/auth.md`）、管理令牌（`ADMIN_TOKEN` 保护 `/api/v1/admin/*`）、生产托管前端静态文件（`GATEWAY_STATIC_DIR`）。前端只访问 gateway。
+- **gateway**：对外唯一入口（gin），CORS、注册 / 登录（`auth.go`：bcrypt + 固定 30 天的可撤销 Cookie 会话，见 `docs/auth.md`）、统一保护业务与管理接口、生产托管前端静态文件（`GATEWAY_STATIC_DIR`）。前端只访问 gateway。
 - **market-data**：外部行情接口抓取与存储。`internal/marketdata/adapter`（东财+腾讯+新浪+Tushare 适配，**字段映射只改这层**）+ `internal/marketdata/sync`（回填/增量/补数/交易日历；`bydate.go` 按日补全市场行情并重算复权因子、`basics.go` 每日指标（按额度滴灌）、`etf.go` ETF 日线与复权因子还原）。ETF 标的池目录在 `pkg/etfs`。
 - **strategy**：指标计算、多因子打分、周度推荐、绩效跟踪、回测。`factors.go`（EPS-TTM、分位、均值 / 波动 / 动量等纯函数 + 单测）、`factors_table.go`（截面因子表，等权与 ML 共用）、`multifactor.go`（等权）、`mlalgo.go`+`ml/`（逻辑回归/直方图 GBDT，纯 Go 自研）、`track.go`、`backtest.go`、`run.go`（推荐生成与定时批量运行）。
 - **策略注册表**（`registry.go`）：全部策略的元数据与运行方式定义在代码里，启动时 `EnsureStrategies` upsert 进 `strategies` 表；**加策略 = 在注册表加一项并实现其打分 / 信号函数**，不用改前端。按 `kind` 分发：
@@ -24,7 +24,7 @@
   - `etf` 择时 / 轮动 / 配置 / 网格（`etfstrategies.go`）：日频信号，只出"当前目标 + 回测 + 网格计划"，不进推荐；
   - `event` 事件类（`limitup.go`）：涨停监测名单与"次日开盘买"回测，不生成推荐。
 - 服务间只走 gRPC（proto 在 `backend/pkg/proto/`，改后 `make proto`）；**已知例外**：strategy 直接读行情表（共享库取舍，写入职责归 market-data）。
-- 账户体系只做到识别身份为止：gateway 有可选的注册 / 登录，但用户标识不传给 strategy / market-data，业务数据是全局一份、不按用户隔离（表里的 `user_id` 列是预留）；`strategies` 表支持多策略注册。
+- gateway 校验会话，通过双向 TLS 向 strategy / market-data 传递账号身份。同一实例的业务数据共享（表里的 `user_id` 列是预留）；`strategies` 表支持多策略注册。
 
 ## 数据口径（改动涉及价格/财报/撮合前必读）
 
@@ -132,7 +132,7 @@ cd desktop && node scripts/smoke.mjs   # 开发态冒烟测试
   每日指标的滴灌曾因此拿当天仅有的一次额度去取 2027-12-31（接口返回 0 行），当天的真实截面没取到。`latestDataDate`、
   `basicsPlan`、`LoadBasicsProgress` 都带这个限定；只有判断"本周 / 本月之后还有没有交易日"和 ETF 的检查日程才看未来的日期。
 - **"是不是本周 / 本月最后一个交易日"依赖交易日历里的未来日期**：由指数日线生成的日历只到最新行情日，配了 token 才会由「同步指数」
-  向后延伸（Tushare `trade_cal`，1 次/小时）。改调度判断前先看 `noMoreOpenDays` 的注释；以前"只看日历里之后有没有开市日"的写法
+  向后延伸（Tushare `trade_cal`，1 次/小时）。改调度判断前先看 `lastTradingDay` 的注释；以前"只看日历里之后有没有开市日"的写法
   让月度策略每周生成、周度策略的定时任务从不触发。
 - **股票池必须要求决策日当天有行情**（`passPoolFilter`）：否则停牌、退市的股票凭几个月前的"最后 20 根 K 线"一直留在池子里，
   被超跌、低波这类价格策略选中。给测试造 `StockSeries` 时 `Dates` 的最后一天要等于打分日。

@@ -54,6 +54,8 @@ func TestLastTradeDayChecks(t *testing.T) {
 	open := weekdays("2033-01-01", "2033-01-07")
 	putCal(t, s, "2033-01-01", "2033-01-07", open)
 	check("2033-01-07", true, false, "日历停在周五")
+	check("2033-01-14", true, false, "整周日历尚未覆盖，按工作日推断周五")
+	check("2033-01-10", false, false, "整周日历尚未覆盖，不能把周一当作周末")
 
 	// 2) 日历停在周三 1-05：周四、周五是否休市无从得知 → 都不能算最后一个交易日
 	check("2033-01-05", false, false, "日历停在周三")
@@ -63,6 +65,7 @@ func TestLastTradeDayChecks(t *testing.T) {
 	delete(open, "2033-01-13")
 	delete(open, "2033-01-14")
 	putCal(t, s, "2033-01-08", "2033-02-03", open)
+	check("2033-01-14", false, false, "日历明确周五休市")
 	check("2033-01-12", true, false, "周三，之后周四周五休市：是本周最后一天，但不是月末")
 	check("2033-01-07", true, false, "周五：本周最后一天")
 	check("2033-01-05", false, false, "周三，周四周五开市")

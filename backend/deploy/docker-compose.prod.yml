@@ -10,6 +10,7 @@ x-common: &common
   environment: &common-env
     DATABASE_URL: postgres://stocker:${POSTGRES_PASSWORD:-stocker}@postgres:5432/stocker?sslmode=disable
     TZ: Asia/Shanghai
+    STOCKER_PKI_DIR: /identity
     MARKET_DATA_GRPC_ADDR: market-data:9091
     STRATEGY_GRPC_ADDR: strategy:9092
     BARS_SOURCE: ${BARS_SOURCE:-eastmoney}
@@ -21,6 +22,35 @@ x-common: &common
       condition: service_healthy
 
 services:
+  # 与数据库同时准备凭据；每组完整写入后才可见。若数据库先就绪，服务启动时
+  # 缺少凭据会退出，由 restart 策略重试。Podman 无需依赖已退出的一次性容器。
+  init-pki:
+    image: stocker:latest
+    user: "0:0"
+    restart: "no"
+    environment:
+      STOCKER_PKI_DIR: /provision/instance
+    volumes:
+      - stocker-pki:/provision
+      - gateway-identity:/issued/gateway
+      - market-identity:/issued/market-data
+      - strategy-identity:/issued/strategy
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        /app/bin/gateway -init-pki
+        for role in gateway market-data strategy; do
+          dest=/issued/$$role/$$role
+          if [ -d "$$dest" ]; then
+            cmp "/provision/instance/$$role/ca.pem" "$$dest/ca.pem"
+            continue
+          fi
+          stage=$$(mktemp -d /issued/$$role/.identity-XXXXXX)
+          cp /provision/instance/$$role/*.pem "$$stage/"
+          chown -R 10001 "$$stage"
+          mv "$$stage" "$$dest"
+        done
+
   postgres:
     image: docker.m.daocloud.io/library/postgres:16-alpine
     restart: unless-stopped
@@ -40,6 +70,8 @@ services:
   market-data:
     <<: *common
     entrypoint: ["/app/bin/market-data"]
+    volumes:
+      - market-identity:/identity:ro
     environment:
       <<: *common-env
       MARKET_DATA_GRPC_ADDR: ":9091"
@@ -47,6 +79,8 @@ services:
   strategy:
     <<: *common
     entrypoint: ["/app/bin/strategy"]
+    volumes:
+      - strategy-identity:/identity:ro
     depends_on:
       postgres:
         condition: service_healthy
@@ -58,13 +92,12 @@ services:
 
   gateway:
     <<: *common
-    # 默认 ENTRYPOINT 即 gateway，无需覆盖
+    volumes:
+      - gateway-identity:/identity:ro
     environment:
       <<: *common-env
-      # 公网部署务必设置（.env 里 ADMIN_TOKEN=随机长串）——/admin 接口的令牌
-      ADMIN_TOKEN: ${ADMIN_TOKEN:-}
-      # 登录令牌的签名密钥（.env 里 AUTH_SECRET=强随机串）；留空时沿用代码里的开发默认值
-      AUTH_SECRET: ${AUTH_SECRET:-stocker-dev-secret-change-me}
+      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-true}
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
     ports:
       # 直接公网访问用 "${GATEWAY_PORT:-8080}:8080"；
       # 套 Nginx/Caddy 反向代理（推荐，见 docs/deploy.md）时只绑本机回环：
@@ -77,3 +110,7 @@ services:
 
 volumes:
   stocker-pgdata:
+  stocker-pki:
+  gateway-identity:
+  market-identity:
+  strategy-identity:

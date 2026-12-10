@@ -61,6 +61,24 @@ func (s *Server) RunStrategy(ctx context.Context, req *pb.RunStrategyRequest) (*
 	}, nil
 }
 
+// 首页、策略概览和绩效统计只读取来自正式决策日的推荐，运行历史保留原记录。
+func (s *Server) visibleRecommendations(ctx context.Context, st *database.Strategy) *gorm.DB {
+	db := s.DB.WithContext(ctx)
+	now := s.now().In(shanghai)
+	// 收盘前只认昨天及以前的决策。日期用北京时间，索引中的交易日按 YYYY-MM-DD 排序。
+	cutoff := now
+	if now.Hour() < 15 {
+		cutoff = now.AddDate(0, 0, -1)
+	}
+	periods := db.Table("recommendation_periods p").Select("1").
+		Where("p.run_id = recommendations.run_id AND p.week = recommendations.week AND p.strategy_id = recommendations.strategy_id").
+		Where("p.decision_date <= ?", cutoff.Format(time.DateOnly))
+	if st.Rebalance != RebalanceMonthly {
+		periods = periods.Where("p.final_week_day")
+	}
+	return db.Model(&database.Recommendation{}).Where("strategy_id = ? AND EXISTS (?)", st.ID, periods).Session(&gorm.Session{})
+}
+
 // GetRecommendations 查询推荐（week 空 = 最新一期）。
 func (s *Server) GetRecommendations(ctx context.Context, req *pb.GetRecommendationsRequest) (*pb.GetRecommendationsResponse, error) {
 	strategyCode := req.GetStrategyCode()
@@ -72,19 +90,20 @@ func (s *Server) GetRecommendations(ctx context.Context, req *pb.GetRecommendati
 		return nil, status.Errorf(codes.NotFound, "strategy: %v", err)
 	}
 
+	q := s.visibleRecommendations(ctx, &st)
 	week := req.GetWeek()
 	if week == "" {
-		if err := s.DB.WithContext(ctx).Model(&database.Recommendation{}).
-			Where("strategy_id = ?", st.ID).Order("week DESC").Limit(1).
-			Pluck("week", &week).Error; err != nil || week == "" {
+		if err := q.Order("week DESC").Limit(1).Pluck("week", &week).Error; err != nil {
+			return nil, status.Errorf(codes.Internal, "%v", err)
+		}
+		if week == "" {
 			return &pb.GetRecommendationsResponse{}, nil
 		}
 	}
 
 	var recs []database.Recommendation
-	if err := s.DB.WithContext(ctx).
-		Where("strategy_id = ? AND week = ?", st.ID, week).
-		Order("score DESC").Find(&recs).Error; err != nil {
+	if err := q.Where("week = ?", week).
+		Order("score DESC, stock_code ASC").Find(&recs).Error; err != nil {
 		return nil, status.Errorf(codes.Internal, "%v", err)
 	}
 
@@ -103,25 +122,28 @@ func (s *Server) GetRecommendations(ctx context.Context, req *pb.GetRecommendati
 	}
 
 	out := &pb.GetRecommendationsResponse{Week: week}
+	if len(recs) > 0 {
+		// 行情日期取自这份名单对应的运行记录；开盘基准与 TrackRecommendationsNow 同口径。
+		var dates struct{ DecisionDate, BuyDate string }
+		err := s.DB.WithContext(ctx).Raw(`
+			SELECT decision_date, COALESCE(buy_date, '') AS buy_date
+            FROM recommendation_periods WHERE run_id = ?`, recs[0].RunID).Scan(&dates).Error
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "%v", err)
+		}
+		out.DecisionDate, out.BuyDate = dates.DecisionDate, dates.BuyDate
+	}
 	for _, r := range recs {
 		item := &pb.Recommendation{
 			StockCode:  r.StockCode,
 			Score:      r.Score,
 			PriceAtRec: r.PriceAtRec,
-			Tracked:    r.Ret1W != nil || r.Ret1M != nil || r.RetToDate != nil,
+			RetWeek:    r.Ret1W, RetMonth: r.Ret1M, RetToDate: r.RetToDate,
+			Tracked: r.Ret1W != nil || r.Ret1M != nil || r.RetToDate != nil,
 		}
 		if stk, ok := names[r.StockCode]; ok {
 			item.StockName = stk.Name
 			item.Industry = stk.Industry
-		}
-		if r.Ret1W != nil {
-			item.RetWeek = *r.Ret1W
-		}
-		if r.Ret1M != nil {
-			item.RetMonth = *r.Ret1M
-		}
-		if r.RetToDate != nil {
-			item.RetToDate = *r.RetToDate
 		}
 		if len(r.Factors) > 0 {
 			var fm map[string]float64

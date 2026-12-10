@@ -1,6 +1,7 @@
 package strategy
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -279,5 +280,31 @@ func TestParseMLHyper(t *testing.T) {
 	h = parseMLHyper(json.RawMessage(`{"epochs":-5,"subsample":3.0}`))
 	if h.Epochs != 80 || !almostEqualF(h.Subsample, 0.8) {
 		t.Fatalf("invalid should fall back: %+v", h)
+	}
+}
+
+func TestOptimizeKeepsWholeLotShares(t *testing.T) {
+	s, rollback := openTestTx(t)
+	defer rollback()
+	if err := s.DB.Exec(`CREATE TEMP TABLE daily_bars AS SELECT * FROM daily_bars WITH NO DATA`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DB.Exec(`INSERT INTO daily_bars (stock_code, trade_date, close, adj_factor)
+		SELECT code, to_char(current_date - n * 7, 'YYYY-MM-DD'), 3.22, 1
+		FROM (VALUES ('600001'), ('600002')) stocks(code) CROSS JOIN generate_series(0, 60) n`).Error; err != nil {
+		t.Fatal(err)
+	}
+	// 每只分得 1650 元，按 3.22 元只能买 500 股。金额除回单价会截断为 499 股。
+	res, err := s.OptimizePortfolioNow(context.Background(), OptimizeParams{Codes: []string{"600001", "600002"}, Budget: 3300, MaxWeight: 0.5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Assets) != 2 || res.CashLeft != 80 {
+		t.Fatalf("分配金额不符：%+v", res)
+	}
+	for _, asset := range res.Assets {
+		if asset.Shares != 500 || asset.Amount != 1610 || asset.Amount != float64(asset.Shares)*asset.Price {
+			t.Fatalf("整手股数和金额不符：%+v", asset)
+		}
 	}
 }

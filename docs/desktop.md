@@ -28,7 +28,7 @@ desktop/
     postgres.ts         内嵌 PostgreSQL 的 initdb / start / stop / 孤儿进程回收
     services.ts         Go 服务子进程：日志落盘、优雅退出、回收上次遗留的进程
     proxy.ts            app://stocker → gateway 的转发（独立会话、直连、附加 CSP）
-    settings.ts         首次运行生成数据库口令、AUTH_SECRET 与 .env 配置模板
+    settings.ts         首次运行生成数据库口令与 .env 配置模板
     smoke.ts            --smoke-report 冒烟模式（CI 与打包后验证）
     splash.html         启动页（启动中 / 启动失败两种状态）
   src/preload/          contextBridge 暴露给页面的一小组桌面能力
@@ -117,7 +117,7 @@ codesign --force --deep --sign - /Applications/Stocker.app   # Apple Silicon 必
 
 - PostgreSQL、gateway、两个 gRPC 服务全部只监听 `127.0.0.1` 上的随机端口，不占用开发环境常驻的 5432 / 8080 / 9091 / 9092。
 - 数据库启用 scram-sha-256 认证，口令在 `<userData>/secrets.json`（权限 0600），首次运行随机生成。
-- 页面只认识 `app://stocker` 这一个源（登录态、主题等 localStorage 都挂在它上面），所有请求经主进程转发到 gateway；
+- 页面只认识 `app://stocker` 这一个源（主题偏好保存在页面源，会话由主进程的持久网络分区保存），所有请求经主进程转发到 gateway；
   转发用独立会话并强制直连，不受系统代理影响。HTML 响应附带只允许同源资源的内容安全策略
   （`script-src 'self'`）——所以前端页面里不能有内联脚本：首帧前恢复主题的脚本放在 `frontend/public/theme-init.js`。
 - 渲染进程：`contextIsolation` + `sandbox` 开启，`nodeIntegration` 关闭，只通过 preload 暴露重试、退出、打开目录几个能力；
@@ -135,8 +135,8 @@ codesign --force --deep --sign - /Applications/Stocker.app   # Apple Silicon 必
 
 ```
 <userData>/
-  .env           用户配置（首次运行生成模板）：BARS_SOURCE、RATE_LIMIT_RPS、TUSHARE_TOKEN、AUTH_SECRET …
-  secrets.json   数据库口令与登录 token 签名密钥
+  .env           用户配置（首次运行生成模板）：BARS_SOURCE、RATE_LIMIT_RPS、TUSHARE_TOKEN …
+  secrets.json   本实例的数据库口令
   pgdata/        PostgreSQL 数据目录
   data/models/   ML 模型存档
   logs/          desktop.log（主进程）、<服务名>.log、postgresql.log；上一轮的日志保留为 .prev.log
@@ -184,7 +184,7 @@ token 只存在本机的这个文件里，不会进入安装包。
 
 配了 token 还有一个不那么显眼的好处：「同步指数」会把交易日历向后延伸到明年年底（Tushare 的 `trade_cal`，每次同步最多调一次）。
 "今天是不是本周 / 本月最后一个交易日"要靠未来的开休市安排才能判断——没配 token 时周度策略只在周五自动生成
-（节前最后一个交易日若是周一至周四会漏掉），月度策略只在"当月只剩周末"的日子生成；这些情况都可以手动点「运行策略」补上。
+（节前最后一个交易日若是周一至周四会漏掉），月度策略只在"当月只剩周末"的日子生成；手动运行周度策略也遵循同一判断。已确认决策日、但定时运行时行情尚未到齐的，可在本周行情同步完成后点「运行策略」补上。
 
 ## 数据来源与限频
 
@@ -207,7 +207,7 @@ token 只存在本机的这个文件里，不会进入安装包。
   错过的任务在「运行状态」页手动触发即可。
 - 退出会中断进行中的同步任务；回填支持断点续抓，重新触发即可。
 - 业务数据存放在内嵌实例自带的 `postgres` 库里（实例由应用独占，不再单独建库）；服务器部署用的是 `stocker` 库。
-- `/admin` 接口不设管理令牌（只监听本机回环，与本地开发一致）。
+- 首次使用在本机注册。所有业务与管理接口都要求登录。网关端口变化后会话仍可沿用，退出或满 30 天须重新登录。
 
 ## 测试
 
@@ -220,6 +220,7 @@ node scripts/smoke.mjs --app release/linux-unpacked/Stocker   # 打包后的可�
 冒烟测试会真实拉起应用两次：第一次用全新数据目录（走 initdb），第二次复用数据目录；断言页面渲染出导航菜单、
 `/healthz` 通过、策略注册表（`/api/v1/strategies`）在空库上也已写入全部策略（不少于 28 个）、控制台无报错、
 退出后没有遗留进程、`postmaster.pid` 与服务 pid 文件已清理。
+第一次启动实测注册、退出和重新登录。脚本在独立测试库中准备回测行情，第二次启动核对同一账号，断开页面到网关的业务请求并恢复，检查持仓数和重新运行后的收益。可用 `STOCKER_SMOKE_EVIDENCE_DIR` 指定两次 JSON 报告的保存位置。
 应用侧的实现是 `--smoke-report=<文件>`（配合 `--user-data-dir=<目录>`），导出 JSON 报告与截图后以 0 / 1 退出。
 Linux 无显示环境加 `STOCKER_SMOKE_HEADLESS=1`。
 
@@ -251,7 +252,8 @@ v1.1.0 交付时的验证范围（如实说明；v1.1.0 新增社区选股 / ETF
 ## CI
 
 `.github/workflows/desktop.yml` 在三个平台的原生环境里构建（Windows runner 出安装包不需要 wine）、对打包后的
-可执行文件跑冒烟测试并上传产物；推送 `v*` 标签时创建 GitHub Release 并附上全部安装包与 `SHA256SUMS`。
+可执行文件跑冒烟测试并上传产物。Windows x64 从 NSIS 安装目录启动，macOS arm64 从 DMG 复制出的应用启动，Linux x64 从打包目录启动。
+推送 `v*` 标签时创建 GitHub Release 并附上全部安装包与 `SHA256SUMS`。
 签名与公证通过仓库 Secrets 提供（见上文"签名与公证"），不提供时产物不带签名。
 
 `.github/workflows/ci.yml` 是另一条流水线：每次推送与合并请求时检查后端格式（gofmt）、go vet、staticcheck、单元测试，

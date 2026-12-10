@@ -497,65 +497,45 @@ func (s *Server) isLastTradeDayOfWeek(ctx context.Context, dataDate string) (boo
 	if err != nil {
 		return false, err
 	}
-	// 下一个周一：本周余下的日子都落在它之前。Go 的 Weekday 以周日为 0，换成周一 = 1 … 周日 = 7，
-	// 到下一个周一还有 8 − isoWeekday 天（周一当天是 7 天，不是 0 天）
-	isoWeekday := (int(t.Weekday())+6)%7 + 1
-	nextMonday := t.AddDate(0, 0, 8-isoWeekday).Format("2006-01-02")
-	return s.noMoreOpenDays(ctx, dataDate, nextMonday)
+	last, err := s.weeklyDecisionDate(ctx, t)
+	return last == dataDate, err
+}
+
+// weeklyDecisionDate 返回本周最后一个交易日；整周休市时为空。
+func (s *Server) weeklyDecisionDate(ctx context.Context, day time.Time) (string, error) {
+	daysSinceMonday := (int(day.Weekday()) + 6) % 7
+	monday := day.AddDate(0, 0, -daysSinceMonday)
+	return s.lastTradingDay(ctx, monday, monday.AddDate(0, 0, 7))
 }
 
 // IsLastTradeDayOfMonth dataDate 是否当月最后一个交易日。
 func (s *Server) IsLastTradeDayOfMonth(ctx context.Context, dataDate string) bool {
-	t, err := time.ParseInLocation("2006-01-02", dataDate, time.Local)
+	t, err := time.ParseInLocation(time.DateOnly, dataDate, time.Local)
 	if err != nil {
 		return false
 	}
-	ok, err := s.noMoreOpenDays(ctx, dataDate, time.Date(t.Year(), t.Month()+1, 1, 0, 0, 0, 0, time.Local).Format("2006-01-02"))
-	return err == nil && ok
+	first := t.AddDate(0, 0, 1-t.Day())
+	last, err := s.lastTradingDay(ctx, first, first.AddDate(0, 1, 0))
+	return err == nil && last == dataDate
 }
 
-// noMoreOpenDays dataDate 之后、limit 之前（不含）是否已经没有交易日——也就是"dataDate 是这一周 / 这个月的
-// 最后一个交易日"。周度策略在其所在周的最后一个交易日生成、月度策略在每月最后一个交易日生成，都靠它判断。
-//
-// 交易日历由指数日线生成，只到最新行情日为止；配了 TUSHARE_TOKEN 时「同步指数」会把它向后延伸到明年年底
-// （Tushare 的 trade_cal 给出未来的开休市安排）。所以分两种情形：
-//
-//   - 日历覆盖到了 limit 的前一天：直接看这一段里还有没有开市日；
-//   - 没覆盖到（没配 token，或数据还没同步）：覆盖不到的那段里只要还有工作日就不能下结论——节假日安排
-//     无从得知——按"还有交易日"处理；只剩周末的才能确定。
-//
-// 以前的写法只看"日历里 dataDate 之后有没有开市日"：日历停在最新行情日时它永远没有，月度策略因此每周都生成；
-// 而"下一个交易日换周了吗"永远是否，周度策略的定时任务从来不触发。
-func (s *Server) noMoreOpenDays(ctx context.Context, dataDate, limit string) (bool, error) {
-	var last string
-	if err := s.DB.WithContext(ctx).Model(&database.TradeCalendar{}).
-		Select("COALESCE(MAX(date), '')").Scan(&last).Error; err != nil {
-		return false, err
-	}
-	lt, err := time.ParseInLocation("2006-01-02", limit, time.Local)
+// lastTradingDay 取 [start, end) 内最后一个开市日。日历未延伸到区间末尾时，
+// 未覆盖的工作日按可能开市处理，以免把周中最后一根已有日线误判成决策日。
+func (s *Server) lastTradingDay(ctx context.Context, start, end time.Time) (string, error) {
+	var cal struct{ Covered, LastOpen string }
+	err := s.DB.WithContext(ctx).Raw(`
+		SELECT COALESCE((SELECT MAX(date) FROM trade_calendar), '') AS covered,
+		       COALESCE((SELECT MAX(date) FROM trade_calendar WHERE is_open AND date >= ? AND date < ?), '') AS last_open`,
+		start.Format(time.DateOnly), end.Format(time.DateOnly)).Scan(&cal).Error
 	if err != nil {
-		return false, err
+		return "", err
 	}
-	coveredTo := lt.AddDate(0, 0, -1).Format("2006-01-02") // 需要覆盖到的前一天
-	if last != "" && last < coveredTo {
-		coveredTo = last
-	}
-	var n int64
-	if err := s.DB.WithContext(ctx).Model(&database.TradeCalendar{}).
-		Where("is_open = true AND date > ? AND date <= ?", dataDate, coveredTo).Count(&n).Error; err != nil {
-		return false, err
-	}
-	if n > 0 {
-		return false, nil
-	}
-	// 覆盖不到的那一段 (coveredTo, limit)：周六、周日从不交易，其余日子在不知道休市安排时只能当作会开市
-	uncovered, _ := time.ParseInLocation("2006-01-02", coveredTo, time.Local)
-	for d := uncovered.AddDate(0, 0, 1); d.Before(lt); d = d.AddDate(0, 0, 1) {
-		if wd := d.Weekday(); wd >= time.Monday && wd <= time.Friday {
-			return false, nil
+	for d := end.AddDate(0, 0, -1); !d.Before(start) && d.Format(time.DateOnly) > cal.Covered; d = d.AddDate(0, 0, -1) {
+		if d.Weekday() != time.Saturday && d.Weekday() != time.Sunday {
+			return d.Format(time.DateOnly), nil
 		}
 	}
-	return true, nil
+	return cal.LastOpen, nil
 }
 
 // rebalanceDates 决策日序列：weekly 取每周最后一个交易日，monthly 取每月最后一个交易日。

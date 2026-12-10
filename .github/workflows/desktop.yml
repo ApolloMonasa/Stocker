@@ -85,10 +85,45 @@ jobs:
         working-directory: desktop
         run: npm run dist ${{ matrix.platform }}
 
-      # 用打包后的可执行文件真实启动一次：建库 → 起服务 → 渲染页面 → 调接口 → 退出
-      - name: 冒烟测试（打包产物）
+      - name: 安装 Windows 候选包
+        if: runner.os == 'Windows'
         working-directory: desktop
-        run: node scripts/smoke.mjs --app "${{ matrix.app }}"
+        shell: pwsh
+        run: |
+          $installer = Get-Item release/Stocker-Setup-*.exe
+          $dir = Join-Path $env:RUNNER_TEMP "StockerCandidate"
+          Get-FileHash $installer.FullName -Algorithm SHA256
+          $proc = Start-Process $installer.FullName -ArgumentList "/S /currentuser /D=$dir" -PassThru -Wait
+          if ($proc.ExitCode -ne 0) { throw "安装失败 $($proc.ExitCode)" }
+          $app = Join-Path $dir "Stocker.exe"
+          if (!(Test-Path $app)) { throw "找不到安装后的 Stocker.exe" }
+          "CANDIDATE_APP=$app" >> $env:GITHUB_ENV
+
+      - name: 安装 macOS 候选包
+        if: runner.os == 'macOS'
+        working-directory: desktop
+        run: |
+          dmg=(release/*-arm64-mac.dmg)
+          shasum -a 256 "${dmg[0]}"
+          mount=$(mktemp -d "$RUNNER_TEMP/stocker-dmg.XXXXXX")
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" "${dmg[0]}"
+          trap 'hdiutil detach "$mount"' EXIT
+          ditto "$mount/Stocker.app" "$RUNNER_TEMP/Stocker.app"
+          echo "CANDIDATE_APP=$RUNNER_TEMP/Stocker.app/Contents/MacOS/Stocker" >> "$GITHUB_ENV"
+
+      - name: 验收登录、重启与断线恢复
+        working-directory: desktop
+        shell: bash
+        env:
+          STOCKER_SMOKE_EVIDENCE_DIR: ${{ runner.temp }}/stocker-evidence
+          UNPACKED_APP: ${{ matrix.app }}
+        run: node scripts/smoke.mjs --app "${CANDIDATE_APP:-$UNPACKED_APP}"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: acceptance-${{ matrix.platform }}
+          path: ${{ runner.temp }}/stocker-evidence/*.json
+          if-no-files-found: error
 
       - uses: actions/upload-artifact@v7
         with:

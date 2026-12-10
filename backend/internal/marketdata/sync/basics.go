@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sync/atomic"
 	"time"
 
 	"gorm.io/gorm"
@@ -31,16 +30,13 @@ const basicsPage = 6000
 // basicsPublish 当天数据最早去取的时刻（本地时间，一天内的分钟数）：Tushare 在交易日 15:00~17:00 之间更新。
 const basicsPublish = 17*60 + 30
 
-// basicsBusy 同一进程只允许一个每日指标任务在跑（否则两个任务会抢同一份额度）。
-var basicsBusy atomic.Bool
-
 // BasicsAvailable 当前数据源是否支持每日指标（需要 TUSHARE_TOKEN）。
 func (r *Runner) BasicsAvailable() bool {
 	_, ok := r.Src.(adapter.BasicsByDateSource)
 	return ok
 }
 
-// SyncBasics 每日指标同步。
+// Basics 每日指标同步。
 //
 //	maxDates = 0：只保证"最新交易日"的截面（已有、或当天数据还没发布，都不调用）
 //	maxDates > 0：本次最多调用 maxDates 次——最新交易日的截面缺失且已到发布时间就先取它，
@@ -48,17 +44,15 @@ func (r *Runner) BasicsAvailable() bool {
 //
 // 额度或间隔不够时不等待：带上进度与下次可调用时间正常返回，稍后再触发即可续跑。
 // beg 为历史补数的下限（早于它的日期不再补），空 = 库里最早的日线日期。
-func (r *Runner) SyncBasics(ctx context.Context, maxDates int, beg string) error {
-	return r.run(ctx, "basics", func(ctx context.Context) (any, error) {
+func (r *Runner) Basics(maxDates int, beg string) Task {
+	if maxDates <= 0 {
+		maxDates, beg = 0, ""
+	}
+	return r.task(taskKey{kind: "basics", count: maxDates, beg: beg}, func(ctx context.Context) (any, error) {
 		bp, ok := r.Src.(adapter.BasicsByDateSource)
 		if !ok {
 			return nil, fmt.Errorf("当前数据源不支持每日指标（需配置 TUSHARE_TOKEN）")
 		}
-		if !basicsBusy.CompareAndSwap(false, true) {
-			return nil, fmt.Errorf("已有每日指标同步任务在运行，稍后再试")
-		}
-		defer basicsBusy.Store(false)
-
 		// 历史补数的下限：未指定时取库里最早的日线日期（更早的决策日没有行情，补了也没用）
 		if maxDates > 0 {
 			var err error
@@ -181,14 +175,15 @@ func (r *Runner) SyncBasicsDrip(ctx context.Context) error {
 	if !r.BasicsAvailable() {
 		return nil
 	}
-	plan, err := r.basicsPlan(ctx, "")
-	if err != nil || (!plan.latestDue && len(plan.dates) == 0) {
-		return err
-	}
-	if wait, _, err := r.basicsGate(ctx, 0); err != nil || wait > 0 {
-		return err
-	}
-	return r.SyncBasics(ctx, 1, "")
+	_, _, err := r.Basics(1, "").runIf(ctx, func() (bool, error) {
+		plan, err := r.basicsPlan(ctx, "")
+		if err != nil || (!plan.latestDue && len(plan.dates) == 0) {
+			return false, err
+		}
+		wait, _, err := r.basicsGate(ctx, 0)
+		return wait <= 0, err
+	})
+	return err
 }
 
 func (r *Runner) basicsLimits() quota.Limits { return r.Cfg.BasicsQuota() }

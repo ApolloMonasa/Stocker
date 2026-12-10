@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"log"
 	"net/http"
 	"os/signal"
@@ -14,9 +15,18 @@ import (
 	"stocker/backend/pkg/config"
 	"stocker/backend/pkg/database"
 	"stocker/backend/pkg/logger"
+	"stocker/backend/pkg/serviceauth"
 )
 
 func main() {
+	initPKI := flag.Bool("init-pki", false, "初始化本实例的服务凭据后退出")
+	flag.Parse()
+	if *initPKI {
+		if err := serviceauth.Provision(serviceauth.Directory()); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	logg := logger.New("gateway")
 	cfg := config.LoadGateway()
 
@@ -44,7 +54,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:    cfg.HTTPAddr,
-		Handler: gateway.NewRouter(logg, clients, db, cfg.CORSOrigins, cfg.StaticDir, cfg.AdminToken, cfg.AuthSecret),
+		Handler: gateway.NewRouter(logg, clients, db, cfg.CORSOrigins, cfg.StaticDir, cfg.SecureCookie),
 	}
 
 	go func() {

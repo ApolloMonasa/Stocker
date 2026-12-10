@@ -20,7 +20,6 @@ import (
 	"time"
 
 	"github.com/robfig/cron/v3"
-	"google.golang.org/grpc"
 
 	"stocker/backend/internal/marketdata"
 	"stocker/backend/internal/marketdata/adapter"
@@ -29,6 +28,7 @@ import (
 	"stocker/backend/pkg/database"
 	"stocker/backend/pkg/logger"
 	pb "stocker/backend/pkg/proto/marketdata/v1"
+	"stocker/backend/pkg/serviceauth"
 )
 
 func main() {
@@ -50,7 +50,7 @@ func main() {
 		log.Fatalf("apply timezone: %v", err)
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(serviceauth.WithSystem(context.Background()), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
 	db, err := database.Open(ctx, logg, cfg.DatabaseURL)
@@ -101,8 +101,11 @@ func main() {
 	if err != nil {
 		log.Fatalf("listen %s: %v", cfg.GRPCAddr, err)
 	}
-	gs := grpc.NewServer()
-	pb.RegisterMarketDataServiceServer(gs, marketdata.New(logg, db, cfg))
+	gs, err := serviceauth.NewServer("market-data", logg)
+	if err != nil {
+		log.Fatalf("load service identity: %v", err)
+	}
+	pb.RegisterMarketDataServiceServer(gs, marketdata.New(runner))
 
 	startDailyCron(ctx, logg, runner, cfg)
 
@@ -131,25 +134,25 @@ func runOneShot(ctx context.Context, runner *sync.Runner, kind, codesArg, begArg
 	var err error
 	switch kind {
 	case "stock_list":
-		err = runner.SyncStockList(ctx, true)
+		err = runner.StockList(true).Run(ctx)
 	case "indexes":
-		err = runner.SyncIndexes(ctx)
+		err = runner.Indexes().Run(ctx)
 	case "backfill":
-		err = runner.SyncDailyBarsBackfill(ctx, codes)
+		err = runner.DailyBarsBackfill(codes).Run(ctx)
 	case "incremental":
-		err = runner.SyncDailyBarsIncremental(ctx, codes)
+		err = runner.DailyBarsIncremental(codes).Run(ctx)
 	case "financials":
-		err = runner.SyncFinancials(ctx, codes)
+		err = runner.Financials(codes).Run(ctx)
 	case "factors":
-		err = runner.SyncFactors(ctx, codes)
+		err = runner.Factors(codes).Run(ctx)
 	case "day-factors":
-		err = runner.SyncFactorsByDate(ctx, begArg, endArg)
+		err = runner.FactorsByDate(begArg, endArg).Run(ctx)
 	case "bydate":
-		err = runner.SyncDailyByDate(ctx, begArg, endArg)
+		err = runner.DailyByDate(begArg, endArg).Run(ctx)
 	case "etf":
-		err = runner.SyncEtfBars(ctx)
+		err = runner.EtfBars().Run(ctx)
 	case "basics":
-		err = runner.SyncBasics(ctx, countArg, begArg)
+		err = runner.Basics(countArg, begArg).Run(ctx)
 	default:
 		log.Fatalf("未知 -sync 类型: %s", kind)
 	}
@@ -167,14 +170,14 @@ func startDailyCron(ctx context.Context, logg interface{ Info(string, ...any) },
 			return
 		}
 		today := time.Now().Format("2006-01-02")
-		if !runner.IsTradeDay(context.Background(), today) {
+		if !runner.IsTradeDay(ctx, today) {
 			logg.Info("skip daily sync: not a trade day", "date", today)
 			return
 		}
-		if err := runner.SyncIndexes(context.Background()); err != nil {
+		if err := runner.Indexes().Run(ctx); err != nil {
 			logg.Info("indexes sync failed", "error", err)
 		}
-		if err := runner.SyncDailyBarsIncremental(context.Background(), nil); err != nil {
+		if err := runner.DailyBarsIncremental(nil).Run(ctx); err != nil {
 			logg.Info("incremental sync failed", "error", err)
 		}
 	})
@@ -190,7 +193,7 @@ func startDailyCron(ctx context.Context, logg interface{ Info(string, ...any) },
 			if ctx.Err() != nil {
 				return
 			}
-			if err := runner.SyncBasicsDrip(context.Background()); err != nil {
+			if err := runner.SyncBasicsDrip(ctx); err != nil {
 				logg.Info("basics sync failed", "error", err)
 			}
 		}); err != nil {
@@ -201,7 +204,7 @@ func startDailyCron(ctx context.Context, logg interface{ Info(string, ...any) },
 			if ctx.Err() != nil {
 				return
 			}
-			if err := runner.SyncBasicsDrip(context.Background()); err != nil {
+			if err := runner.SyncBasicsDrip(ctx); err != nil {
 				logg.Info("basics sync failed", "error", err)
 			}
 		})
@@ -212,7 +215,7 @@ func startDailyCron(ctx context.Context, logg interface{ Info(string, ...any) },
 		if ctx.Err() != nil {
 			return
 		}
-		ran, err := runner.SyncFinancialsIfStale(context.Background(), cfg.FinancialSyncDays)
+		ran, err := runner.SyncFinancialsIfStale(ctx, cfg.FinancialSyncDays)
 		switch {
 		case err != nil:
 			logg.Info("financials refresh failed", "error", err)

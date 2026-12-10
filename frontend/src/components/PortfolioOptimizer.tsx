@@ -1,9 +1,10 @@
-import { useMemo, useState } from 'react'
+import { useLayoutEffect, useMemo, useState } from 'react'
 import { Alert, App, Button, Card, Col, Empty, InputNumber, Progress, Row, Space, Statistic, Switch, Table, Tag, Typography } from 'antd'
 import { CalculatorOutlined } from '@ant-design/icons'
 import ReactECharts from 'echarts-for-react'
 import type { ColumnsType } from 'antd/es/table'
 import { Link } from 'react-router-dom'
+import { useMutation } from '@tanstack/react-query'
 import { optimizePortfolio } from '../api/client'
 import type { OptimizeResult, PortfolioAsset, Recommendation } from '../api/types'
 import { fmtPrice } from '../utils/format'
@@ -26,32 +27,30 @@ export default function PortfolioOptimizer({ recs, selectedCodes }: Props) {
   const { message } = App.useApp()
   const [budget, setBudget] = useState<number>(100000)
   const [autoPick, setAutoPick] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [result, setResult] = useState<OptimizeResult | null>(null)
+  const [hasRun, setHasRun] = useState(false)
+  const { mutate, reset, data: result, isPending, isIdle } = useMutation({ mutationFn: optimizePortfolio })
+  const codes = autoPick ? recs.map((r) => r.stock_code) : selectedCodes
+  const codeList = codes.join(',')
+  const canRun = codes.length >= 2 && budget >= 10000
 
-  const canRun = autoPick ? recs.length >= 2 : selectedCodes.length >= 2
+  // 勾选来自父页面。参数改变时在绘制前清空结果，同时解除对上一次请求的订阅。
+  useLayoutEffect(() => {
+    reset()
+  }, [budget, autoPick, codeList, reset])
 
-  const run = async () => {
-    setBusy(true)
-    try {
-      const res = await optimizePortfolio({
-        codes: autoPick ? recs.map((r) => r.stock_code) : selectedCodes,
-        budget,
-        auto_pick: autoPick,
-      })
-      setResult(res)
-      message.success(
-        autoPick
+  const run = () => {
+    setHasRun(true)
+    mutate({ codes, budget, auto_pick: autoPick }, {
+      onSuccess: (res) => {
+        message.success(autoPick
           ? `自动选出 ${res.assets?.length ?? 0} 只（评估 ${res.subsets_evaluated} 个可行子集）`
-          : '最优配比已计算',
-      )
-    } catch (e: unknown) {
-      const msg = (e as { response?: { data?: { message?: string } } })?.response?.data?.message
-        ?? (e as Error)?.message ?? '计算失败'
-      message.error(msg)
-    } finally {
-      setBusy(false)
-    }
+          : '最优配比已计算')
+      },
+      onError: (error) => {
+        const msg = (error as { response?: { data?: { message?: string } } }).response?.data?.message
+        message.error(msg ?? error.message ?? '计算失败')
+      },
+    })
   }
 
   if (recs.length === 0) return null
@@ -76,7 +75,7 @@ export default function PortfolioOptimizer({ recs, selectedCodes }: Props) {
             step={10000}
             formatter={(v) => `${(Number(v) ?? 0).toLocaleString('zh-CN')}`}
             parser={(t) => Number((t ?? '').replace(/[^\d]/g, ''))}
-            onChange={(v) => setBudget(Number(v) ?? 0)}
+            onChange={(v) => setBudget(v ?? 0)}
             style={{ width: 140 }}
             addonAfter="元"
           />
@@ -101,12 +100,14 @@ export default function PortfolioOptimizer({ recs, selectedCodes }: Props) {
             )}
           </span>
         )}
-        <Button type="primary" icon={<CalculatorOutlined />} loading={busy} disabled={!canRun} onClick={run}>
+        <Button type="primary" icon={<CalculatorOutlined />} loading={isPending} disabled={!canRun} onClick={run}>
           计算最优配比
         </Button>
       </Space>
 
-      {!result ? (
+      {hasRun && isIdle ? (
+        <Alert type="info" showIcon message="组合参数已更改，请重新计算最优配比。" />
+      ) : !result ? (
         <Empty
           image={Empty.PRESENTED_IMAGE_SIMPLE}
           description={
@@ -132,7 +133,7 @@ function OptimizerResult({ result }: { result: OptimizeResult }) {
       tooltip: {
         trigger: 'item' as const,
         formatter: (p: { name: string; value: number; percent: number }) =>
-          `${p.name}<br/>权重 ${(p.value * 100).toFixed(1)}%（占 ${p.percent}%）`,
+          `${p.name}<br/>${fmtMoney(p.value)}（占已分配金额 ${p.percent}%）`,
         backgroundColor: mode === 'dark' ? 'rgba(20,20,28,0.9)' : 'rgba(255,255,255,0.95)',
         borderWidth: 0,
         textStyle: { color: mode === 'dark' ? '#e5e7eb' : '#1c2433' },
@@ -145,9 +146,9 @@ function OptimizerResult({ result }: { result: OptimizeResult }) {
           itemStyle: { borderRadius: 6, borderColor: mode === 'dark' ? '#08080d' : '#f4f6fb', borderWidth: 2 },
           label: { show: false },
           emphasis: { label: { show: false } },
-          data: assets.map((a, i) => ({
+          data: assets.filter((a) => a.amount > 0).map((a, i) => ({
             name: `${a.name} ${a.code}`,
-            value: Number((a.actual_weight > 0 ? a.actual_weight : a.weight).toFixed(4)),
+            value: a.amount,
             itemStyle: { color: PIE_COLORS[i % PIE_COLORS.length] },
           })),
         },
@@ -224,7 +225,11 @@ function OptimizerResult({ result }: { result: OptimizeResult }) {
     <div>
       <Row gutter={16} style={{ marginBottom: 8 }}>
         <Col xs={24} md={10} style={{ minHeight: 240 }}>
-          <ReactECharts option={pieOption} notMerge style={{ height: 240 }} />
+          {pieOption.series[0].data.length > 0 ? (
+            <ReactECharts option={pieOption} notMerge style={{ height: 240 }} />
+          ) : (
+            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当前预算未分配" />
+          )}
         </Col>
         <Col xs={24} md={14}>
           <Row gutter={16}>

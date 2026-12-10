@@ -10,10 +10,10 @@ import (
 	"stocker/backend/pkg/database"
 )
 
-// SyncFinancials 抓取财务指标（含公告日）。codes 为空时处理全部未退市股票。
+// Financials 抓取财务指标（含公告日）。codes 为空时处理全部未退市股票。
 // 建议节奏：冷启动全量一次 + 每年财报季（4/8/10 月）增量刷新。
-func (r *Runner) SyncFinancials(ctx context.Context, codes []string) error {
-	return r.run(ctx, "financials", func(ctx context.Context) (any, error) {
+func (r *Runner) Financials(codes []string) Task {
+	return r.task(taskKey{kind: "financials", codes: codeScope(codes)}, func(ctx context.Context) (any, error) {
 		stocks, err := r.loadStocks(ctx, codes)
 		if err != nil {
 			return nil, err
@@ -126,6 +126,13 @@ func (r *Runner) financialsFreshness(ctx context.Context) (lastSuccess, lastAtte
 // 最近 financialsRetryGap 内试过（成功或失败）的不再自动重试，免得数据源不通时每几小时撞一次、运行状态页全是失败记录；
 // 有任务在进行中也不重复起（桌面版手动点的同步可能还在跑），但"进行中"超过 financialsRunningTTL 的当作进程被杀留下的死记录。
 func (r *Runner) SyncFinancialsIfStale(ctx context.Context, staleDays int) (bool, error) {
+	_, started, err := r.Financials(nil).runIf(ctx, func() (bool, error) {
+		return r.financialsDue(ctx, staleDays)
+	})
+	return started, err
+}
+
+func (r *Runner) financialsDue(ctx context.Context, staleDays int) (bool, error) {
 	if staleDays <= 0 {
 		staleDays = 30
 	}
@@ -141,5 +148,5 @@ func (r *Runner) SyncFinancialsIfStale(ctx context.Context, staleDays int) (bool
 		(!runningSince.IsZero() && now.Sub(runningSince) < financialsRunningTTL) {
 		return false, nil
 	}
-	return true, r.SyncFinancials(ctx, nil)
+	return true, nil
 }

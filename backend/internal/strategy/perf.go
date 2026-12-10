@@ -35,9 +35,8 @@ func (s *Server) GetPerformanceSummaryNow(ctx context.Context, strategyCode stri
 		return nil, err
 	}
 	var recs []database.Recommendation
-	if err := s.DB.WithContext(ctx).
-		Where("strategy_id = ?", st.ID).
-		Order("week DESC").Find(&recs).Error; err != nil {
+	q := s.visibleRecommendations(ctx, &st)
+	if err := q.Order("week DESC").Find(&recs).Error; err != nil {
 		return nil, err
 	}
 

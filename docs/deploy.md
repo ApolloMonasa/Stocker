@@ -21,20 +21,20 @@ podman build -f backend/deploy/Dockerfile -t stocker:latest .
 
 # 3. 生产环境变量
 cp .env.example .env
-vim .env   # 必改：POSTGRES_PASSWORD、ADMIN_TOKEN、AUTH_SECRET；按需：BARS_SOURCE、TUSHARE_TOKEN、GATEWAY_BIND
+vim .env   # 必改：POSTGRES_PASSWORD；按需：BARS_SOURCE、TUSHARE_TOKEN、GATEWAY_BIND
 
 # 4. 起全栈（postgres + market-data + strategy + gateway）
 #    默认只绑 127.0.0.1:8080（配合下文「反向代理」一节）；
-#    不套反代直接公网访问时，在 .env 设 GATEWAY_BIND=0.0.0.0 并开放安全组 8080
+#    公网入口使用 HTTPS，compose 默认给会话 Cookie 设置 Secure。
 podman-compose -f backend/deploy/docker-compose.prod.yml --env-file .env up -d
 
-# 5. 健康检查（应返回两个内部服务 ok）
+# 5. 健康检查（应返回 {"status":"ok"}）
 curl http://127.0.0.1:8080/healthz
 ```
 
 ## 冷启动（首次数据回填）
 
-浏览器打开 `http://<服务器IP>:8080` → 「运行状态」页：
+通过 HTTPS 打开面板，注册或登录后进入「运行状态」页。
 
 1. **同步股票列表**（全市场股票基础信息；后面的行情、财务同步都以它为范围，新库跳过这一步只会"处理 0 只"）
 2. **同步指数**（生成交易日历，~1 分钟；ETF 标的池的日线也在这一步刷新，ETF 类策略需要它）
@@ -61,8 +61,7 @@ podman logs -f stocker-gateway-1        # 或 docker compose -f ... logs -f gate
 # 数据库备份（建议 crontab 每日执行）
 podman exec stocker-postgres-1 pg_dump -U stocker stocker | gzip > backup-$(date +%F).sql.gz
 
-# 升级版本（--env-file 不能省：要与首次启动的命令保持一致，否则 .env 里的 ADMIN_TOKEN / AUTH_SECRET
-#             可能不会传进容器，管理接口就失去了令牌保护）
+# 升级版本前备份数据库，使用相同的环境文件一起更新三个服务和网页。
 git pull && podman build -f backend/deploy/Dockerfile -t stocker:latest . \
   && podman-compose -f backend/deploy/docker-compose.prod.yml --env-file .env up -d
 ```
@@ -104,12 +103,8 @@ sudo systemctl reload nginx
 示例配置里带了对登录 / 注册接口的限流（每个 IP 每秒 2 次、突发 5 次，超出的返回 503）：网关自身没有限流与验证码（见 [auth.md](auth.md)），
 换成别的反代时也要自己加上；套了 CDN 时注意按真实 IP 而不是 CDN 节点的地址计数。
 
-### 管理令牌与登录密钥
+### 统一登录
 
-公网部署**务必**在 `.env` 设置这两项，缺一项都有实际风险：
+首次启动时，init-pki 为本实例生成双向 TLS 凭据。三个常驻容器分别只读挂载自己的身份卷。网关接受 HTTPS 反向代理后的同源写请求，代理需保留原始 Host。只在本机测试纯 HTTP 时设置 `SESSION_COOKIE_SECURE=false`。
 
-- `ADMIN_TOKEN=<随机长串>`（`openssl rand -hex 32`）：`/api/v1/admin/*`（手动同步 / 运行策略）的管理令牌。
-  设置后这些接口需携带 `X-Admin-Token` 头——在面板「运行状态」页右上角的"管理令牌"输入框填入一次即可（浏览器本地保存）。
-  查询类接口（推荐/行情/回测/组合优化）不需要令牌；留空则管理接口对所有人开放。
-- `AUTH_SECRET=<强随机串>`：登录令牌（`/api/v1/auth/*`）的 HMAC 签名密钥，设计与使用方式见 `docs/auth.md`。
-  留空时沿用代码里的开发默认值，知道该值的人可以伪造任意账号的登录令牌；修改后已登录的用户需要重新登录。
+所有注册账号均可执行全局同步与策略重算。升级后用原账号重新登录一次。备份、恢复及会话说明见 [统一登录](auth.md)。

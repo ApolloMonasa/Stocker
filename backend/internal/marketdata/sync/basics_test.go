@@ -184,7 +184,7 @@ func newBasicsRunner(t *testing.T) (*Runner, *basicsFake, *time.Time) {
 // runBasics 跑一次同步并取出它的运行明细（要求成功）。
 func runBasics(t *testing.T, r *Runner, maxDates int, beg string) map[string]any {
 	t.Helper()
-	if err := r.SyncBasics(context.Background(), maxDates, beg); err != nil {
+	if err := r.Basics(maxDates, beg).Run(context.Background()); err != nil {
 		t.Fatalf("SyncBasics(%d, %q): %v", maxDates, beg, err)
 	}
 	var run database.SyncRun
@@ -239,43 +239,37 @@ func clearBasics(t *testing.T, r *Runner, backCount int) []string {
 	return all
 }
 
-// 页面按钮走 RunAsync 触发：只留一条运行记录并带明细（以前外层一条、内层又一条，页面上每点一次出现两行）；
+// 一次同步只留一条带明细的运行记录。
 // 内层是另一种任务时（同步指数里顺带刷新 ETF）仍另建一行。
-func TestRunAsyncSingleRecord(t *testing.T) {
+func TestTaskRunRecords(t *testing.T) {
 	r, _, _ := newBasicsRunner(t)
 	all := clearBasics(t, r, 30)
 	lt, _ := time.ParseInLocation("2006-01-02", all[0], time.Local)
 	r.nowFn = func() time.Time { // 往日的截面随时可取
 		return time.Date(lt.Year(), lt.Month(), lt.Day()+2, 10, 0, 0, 0, time.Local)
 	}
-	// run 等任务真正结束再查库：测试的事务只有一条连接，不能一边轮询一边让后台任务写
-	run := func(kind string, fn func(ctx context.Context) (any, error)) int64 {
+	// 同步等待执行完成后再读事务里的运行记录。
+	run := func(task Task) int64 {
 		t.Helper()
-		done := make(chan struct{})
-		id, err := r.RunAsync(kind, func(ctx context.Context) (any, error) {
-			defer close(done)
-			return fn(ctx)
-		})
+		h, _, err := task.runIf(context.Background(), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		<-done
-		time.Sleep(100 * time.Millisecond) // 外层 RunAsync 给自己的记录收尾
-		return id
+		return h.id
 	}
-
-	id := run("basics", func(ctx context.Context) (any, error) { return nil, r.SyncBasics(ctx, 0, "") })
+	id := run(r.Basics(0, ""))
 	var runs []database.SyncRun
 	r.DB.Where("id >= ?", id).Order("id").Find(&runs)
 	if len(runs) != 1 || runs[0].ID != id || runs[0].Status != "success" || !strings.Contains(string(runs[0].Detail), "已入库") {
 		t.Fatalf("应只有一条带明细的运行记录: %+v", runs)
 	}
 
-	id2 := run("indexes", func(ctx context.Context) (any, error) {
-		return nil, r.run(ctx, "etf_bars", func(ctx context.Context) (any, error) {
+	id2 := run(r.task(taskKey{kind: "indexes"}, func(ctx context.Context) (any, error) {
+		err := r.task(taskKey{kind: "etf_bars"}, func(context.Context) (any, error) {
 			return map[string]any{"etfs": 1, "rows": 5}, nil
-		})
-	})
+		}).Run(ctx)
+		return nil, err
+	}))
 	runs = nil
 	r.DB.Where("id >= ?", id2).Order("id").Find(&runs)
 	if len(runs) != 2 || runs[0].ID != id2 || runs[0].Kind != "indexes" || runs[1].Kind != "etf_bars" ||

@@ -1,6 +1,7 @@
 package strategy
 
 import (
+	"context"
 	"math"
 	"testing"
 
@@ -381,5 +382,43 @@ func TestEtfSimDefersWhenOpenAtLimit(t *testing.T) {
 	keep := etfTarget{Kind: "asset", Weights: map[string]float64{"510050": 0.5}}
 	if sm.tradable(&keep, "D2") {
 		t.Fatal("减仓方向开盘跌停，应顺延")
+	}
+}
+
+// 日历比行情长、指数中间缺一天时，卡片和曲线仍以同一段实际行情为准。
+func TestEtfBenchmarkUsesAvailableCloses(t *testing.T) {
+	s, rollback := openTestTx(t)
+	defer rollback()
+	for _, table := range []string{"trade_calendar", "etf_bars", "index_bars"} {
+		if err := s.DB.Exec("CREATE TEMP TABLE " + table + " AS SELECT * FROM " + table + " WITH NO DATA").Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, sql := range []string{
+		`INSERT INTO trade_calendar (date, is_open)
+		 SELECT to_char(d, 'YYYY-MM-DD'), true FROM generate_series(date '2024-01-01', date '2024-03-01', interval '1 day') d
+		 WHERE extract(isodow FROM d) <= 5`,
+		`INSERT INTO etf_bars (etf_code, trade_date, open, high, low, close, adj_factor)
+		 SELECT '510300', date, 1, 1, 1, 1, 1 FROM trade_calendar WHERE date <= '2024-02-28'`,
+		`INSERT INTO index_bars (index_code, trade_date, open, high, low, close, volume)
+		 SELECT '000300', date, 100, 100, 80, CASE WHEN date = '2024-01-01' THEN 100 ELSE 80 END, 0
+		 FROM trade_calendar WHERE date NOT IN ('2024-02-12','2024-02-28')`,
+	} {
+		if err := s.DB.Exec(sql).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	res, err := s.backtestEtf(context.Background(), BacktestParams{StrategyCode: "etf_erba", StartDate: "2024-01-01", EndDate: "2024-03-01"})
+	if err != nil || !res.OK || len(res.Curve) == 0 {
+		t.Fatalf("回测失败：%v %+v", err, res)
+	}
+	// 2 月 28 日指数缺失且之后 ETF 无数据，末点应取最后有共同报价的 2 月 27 日。
+	if last := res.Curve[len(res.Curve)-1]; last.Date != "2024-02-27" || math.Abs(res.BenchmarkReturn+20) > 1e-10 {
+		t.Fatalf("实际区间或基准收益有误：%+v，收益 %v", last, res.BenchmarkReturn)
+	}
+	for _, pt := range res.Curve[1:] {
+		if pt.Benchmark != 0.8 {
+			t.Fatalf("%s 的指数净值为 %v，期望 0.8", pt.Date, pt.Benchmark)
+		}
 	}
 }

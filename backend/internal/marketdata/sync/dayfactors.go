@@ -10,12 +10,12 @@ import (
 	"stocker/backend/pkg/database"
 )
 
-// SyncFactorsByDate 按交易日拉取全市场当日复权因子（Tushare adj_factor 免费档
+// FactorsByDate 按交易日拉取全市场当日复权因子（Tushare adj_factor 免费档
 // 1 次/分钟的唯一可行用法：单次调用返回全市场当日值）。
 // 适用：日常增量（每天 1~2 次调用）与历史慢补（约 2 次/分钟 × 交易日数）。
 // codes 范围外另需注意：beg/end 为 YYYY-MM-DD，end 空 = 至今。
-func (r *Runner) SyncFactorsByDate(ctx context.Context, beg, end string) error {
-	return r.run(ctx, "factors_by_date", func(ctx context.Context) (any, error) {
+func (r *Runner) FactorsByDate(beg, end string) Task {
+	return r.task(taskKey{kind: "factors_by_date", beg: beg, end: end}, func(ctx context.Context) (any, error) {
 		dp, ok := r.Src.(adapter.AdjFactorByDateSource)
 		if !ok {
 			return nil, fmt.Errorf("当前数据源不支持按日因子（需 TUSHARE_TOKEN）")

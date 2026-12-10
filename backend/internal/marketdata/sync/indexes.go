@@ -10,9 +10,9 @@ import (
 	"stocker/backend/pkg/database"
 )
 
-// SyncIndexes 全量刷新指数日线并重建交易日历（以上证指数为日历源，见口径文档第 4 节）。
-func (r *Runner) SyncIndexes(ctx context.Context) error {
-	return r.run(ctx, "indexes", func(ctx context.Context) (any, error) {
+// Indexes 全量刷新指数日线并重建交易日历（以上证指数为日历源，见口径文档第 4 节）。
+func (r *Runner) Indexes() Task {
+	return r.task(taskKey{kind: "indexes"}, func(ctx context.Context) (any, error) {
 		indexes := []string{adapter.IndexSSE, adapter.IndexCSI300}
 		counts := map[string]int{}
 		var sseDates []string
@@ -54,14 +54,15 @@ func (r *Runner) SyncIndexes(ctx context.Context) error {
 		// 顺带刷新 ETF 标的池日线：与指数走同一个 K 线接口，择时 / 轮动 / 配置类策略靠它出信号。
 		// 指数与日历此时已经更新成功，ETF 失败只记进明细，不让整个任务显示失败。
 		detail := map[string]any{"index_bars": counts, "calendar_source": adapter.IndexSSE}
-		if etfRows, err := r.syncEtfBars(ctx); err != nil {
+		etf, _, err := r.EtfBars().runIf(ctx, nil)
+		if err != nil {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
 			r.Log.Warn("etf bars sync failed", "error", err)
 			detail["etf_error"] = err.Error()
 		} else {
-			detail["etf_bars"] = etfRows
+			detail["etf_bars"] = etf.detail.(map[string]any)["rows"]
 		}
 		// 交易日历向后延伸（未来的开休市安排）：失败不影响指数与行情的同步，只记在明细里
 		if n, err := r.extendTradeCalendar(ctx); err != nil {

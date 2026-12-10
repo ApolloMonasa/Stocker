@@ -14,7 +14,11 @@ import './index.css'
 dayjs.locale('zh-cn')
 
 const queryClient = new QueryClient({
-  defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false } },
+  defaultOptions: {
+    queries: { retry: 1, refetchOnWindowFocus: false },
+    // 用户触发的计算与同步立即返回结果或失败，不在恢复连接后重放。
+    mutations: { networkMode: 'always', retry: false },
+  },
 })
 
 function ThemedApp() {

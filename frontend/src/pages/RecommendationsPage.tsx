@@ -5,7 +5,6 @@ import { useQuery } from '@tanstack/react-query'
 import type { ColumnsType } from 'antd/es/table'
 import { Link } from 'react-router-dom'
 import {
-  fetchMeta,
   fetchPerformance,
   fetchRecommendations,
 } from '../api/client'
@@ -50,7 +49,6 @@ export default function RecommendationsPage() {
     localStorage.setItem(LAST_STRATEGY_KEY, strategy)
   }, [strategy])
 
-  const { data: meta } = useQuery({ queryKey: ['meta'], queryFn: fetchMeta })
   const recQuery = useQuery({
     queryKey: ['recommendations', week, strategy],
     queryFn: () => fetchRecommendations(week, strategy),
@@ -59,7 +57,7 @@ export default function RecommendationsPage() {
   const perfQuery = useQuery({ queryKey: ['performance', strategy], queryFn: () => fetchPerformance(strategy) })
 
   const recs = useMemo(() => recQuery.data?.recommendations ?? [], [recQuery.data])
-  const currentWeek = recQuery.data?.week ?? meta?.week ?? '—'
+  const currentWeek = recQuery.data?.week ?? week ?? '—'
   const weeks = perfQuery.data?.weeks ?? []
 
   // 切策略/周次后勾选失效（不同策略的推荐池不同）
@@ -72,7 +70,7 @@ export default function RecommendationsPage() {
   const avgRet = tracked.length
     ? tracked.reduce((s, r) => s + (r.ret_to_date ?? 0), 0) / tracked.length
     : NaN
-  const winRate = perfQuery.data?.overall_win_rate_week
+  const winRate = weeks.some((w) => w.tracked > 0) ? (perfQuery.data?.overall_win_rate_week ?? 0) : undefined
 
   const metricOf = (r: Recommendation, key?: string) => (key ? factorMap(r)[key] : undefined)
 
@@ -177,7 +175,10 @@ export default function RecommendationsPage() {
             <span>策略：</span>
             <Select<string>
               value={strategy}
-              onChange={setStrategy}
+              onChange={(next) => {
+                setStrategy(next)
+                setWeek(undefined)
+              }}
               showSearch
               optionFilterProp="label"
               style={{ minWidth: 220 }}
@@ -214,7 +215,15 @@ export default function RecommendationsPage() {
           )}
           <Row gutter={16}>
             <Col xs={12} md={6}>
-              <Statistic title="推荐周期" value={currentWeek} />
+              <Space direction="vertical" size={2}>
+                <Typography.Text type="secondary">推荐周期</Typography.Text>
+                {recs.length > 0 ? (
+                  <>
+                    <Typography.Text>{recQuery.data?.decision_date ? `${recQuery.data.decision_date} 收盘选股` : '选股日期暂无记录'}</Typography.Text>
+                    <Typography.Text>{recQuery.data?.buy_date ? `${recQuery.data.buy_date} 开盘为买入基准` : '买入基准日待交易日历确认'}</Typography.Text>
+                  </>
+                ) : <Typography.Text>—</Typography.Text>}
+              </Space>
             </Col>
             <Col xs={12} md={6}>
               <Statistic title="推荐数量" value={recs.length} />
@@ -229,7 +238,7 @@ export default function RecommendationsPage() {
             <Col xs={12} md={6}>
               <Statistic
                 title="历史周胜率"
-                value={Number.isNaN(winRate ?? NaN) ? '—' : `${((winRate ?? 0) * 100).toFixed(1)}%`}
+                value={winRate === undefined ? '—' : `${(winRate * 100).toFixed(1)}%`}
               />
             </Col>
           </Row>
@@ -263,8 +272,8 @@ export default function RecommendationsPage() {
               <Button
                 size="small"
                 icon={<ReloadOutlined />}
-                onClick={() => recQuery.refetch()}
-                loading={recQuery.isFetching}
+                onClick={() => Promise.all([recQuery.refetch(), perfQuery.refetch()])}
+                loading={recQuery.isFetching || perfQuery.isFetching}
               >
                 刷新
               </Button>
@@ -283,6 +292,13 @@ export default function RecommendationsPage() {
             </Space>
           }
         >
+          {(recQuery.isError || perfQuery.isError) && (
+            <Alert
+              type="warning"
+              showIcon
+              message={`${[recQuery.isError && '推荐名单', perfQuery.isError && '周次与历史胜率'].filter(Boolean).join('、')}未能更新，请重试刷新`}
+            />
+          )}
           <Table<Recommendation>
             rowKey="stock_code"
             columns={columns}
@@ -300,7 +316,7 @@ export default function RecommendationsPage() {
                       ? '暂无推荐：等每日指标截面到位后才能选股（见上方说明）'
                       : def?.rebalance === 'monthly'
                         ? '该策略按月调仓，只在每月最后一个交易日生成。可到「运行状态」页点击「运行策略」生成当期'
-                        : '暂无推荐。先在「运行状态」页完成数据同步，再点击「运行策略」'
+                        : '暂无推荐。本周最后一个交易日的收盘行情到齐后，可在「运行状态」页运行策略'
                   }
                   image={Empty.PRESENTED_IMAGE_SIMPLE}
                 />

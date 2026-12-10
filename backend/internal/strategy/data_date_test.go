@@ -32,8 +32,8 @@ func TestLatestDataDateFollowsBars(t *testing.T) {
 	if today == "" {
 		t.Skip("日历没有延伸到行情之后的日期")
 	}
-	tt, _ := time.ParseInLocation("2006-01-02", today, time.Local)
-	s.Now = func() time.Time { return time.Date(tt.Year(), tt.Month(), tt.Day(), 10, 0, 0, 0, time.Local) }
+	tt, _ := time.ParseInLocation("2006-01-02", today, shanghai)
+	s.Now = func() time.Time { return time.Date(tt.Year(), tt.Month(), tt.Day(), 10, 0, 0, 0, shanghai) }
 	if err := s.DB.Where("trade_date > ?", last).Delete(&database.DailyBar{}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -42,13 +42,13 @@ func TestLatestDataDateFollowsBars(t *testing.T) {
 	if err != nil || got != last {
 		t.Fatalf("今天的行情还没到：截止日应是行情到了的 %s，实际 %q（%v）", last, got, err)
 	}
-	// 手动运行：截止日仍是 last，照常给出推荐（以前截止日是今天，股票池被滤空，推荐 0 只）
+	// 手动运行：今日尚未收盘，之前交易日的行情不能占用本周。
 	res, err := s.RunStrategyInternal(ctx, "low_vol")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.DataDate != last || res.Recommended != 10 {
-		t.Fatalf("手动运行应以 %s 为截止日选出 10 只: %+v", last, res)
+	if res.DataDate != last || res.RunID != 0 || res.Skipped == "" {
+		t.Fatalf("行情只到 %s，不应提前生成推荐: %+v", last, res)
 	}
 
 	// 同步进行到一半：今天先到了一半的股票——不算到齐，截止日不往前走

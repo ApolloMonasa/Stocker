@@ -18,14 +18,16 @@ export interface Recommendation {
   score: number
   factors: FactorScore[]
   price_at_rec: number
-  ret_week: number
-  ret_month: number
-  ret_to_date: number
+  ret_week?: number
+  ret_month?: number
+  ret_to_date?: number
   tracked: boolean
 }
 
 export interface RecommendationsResponse {
   week: string
+  decision_date?: string
+  buy_date?: string
   recommendations: Recommendation[]
 }
 

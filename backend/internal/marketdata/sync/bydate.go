@@ -40,13 +40,13 @@ func nextAdj(prev adjState, hasPrev bool, preClose float64) (float64, bool) {
 	return prev.Adj * prev.Close / preClose, true
 }
 
-// SyncDailyByDate 按交易日拉取全市场日线（Tushare daily，含昨收）并重算复权因子。
+// DailyByDate 按交易日拉取全市场日线（Tushare daily，含昨收）并重算复权因子。
 //
 // 一天约 2 次请求即可覆盖全市场，远快于逐股增量；因子按 nextAdj 逐日链式推导：
 //   - beg 为空：从已入库最后交易日的次一交易日补到最新（日常增量；失败可直接重跑续传）
 //   - beg 显式给出：从该日起重算。要让整段历史口径一致，应从库里最早的交易日开始跑
-func (r *Runner) SyncDailyByDate(ctx context.Context, beg, end string) error {
-	return r.run(ctx, "bars_by_date", func(ctx context.Context) (any, error) {
+func (r *Runner) DailyByDate(beg, end string) Task {
+	return r.task(taskKey{kind: "bars_by_date", beg: beg, end: end}, func(ctx context.Context) (any, error) {
 		dp, ok := r.Src.(adapter.DailyByDateSource)
 		if !ok {
 			return nil, fmt.Errorf("当前数据源不支持按日行情（需配置 TUSHARE_TOKEN）")

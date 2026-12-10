@@ -270,7 +270,7 @@ func TestEtfWeeklySignalFollowsChecks(t *testing.T) {
 		if calLast >= sunday {
 			return true // 日历覆盖到周日、之后没有别的开市日
 		}
-		// 日历没覆盖到：本周余下的日子里只剩周末才算周末交易日（与 noMoreOpenDays 的工作日推断一致）
+		// 日历没覆盖到：本周余下的日子里只剩周末才算周末交易日（与 lastTradingDay 的工作日推断一致）
 		for x := tt.AddDate(0, 0, 1); x.Format("2006-01-02") <= sunday; x = x.AddDate(0, 0, 1) {
 			if wd := x.Weekday(); wd >= time.Monday && wd <= time.Friday {
 				return false

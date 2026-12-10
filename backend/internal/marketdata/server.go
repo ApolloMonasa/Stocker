@@ -4,35 +4,25 @@ package marketdata
 
 import (
 	"context"
-	"log/slog"
 	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"gorm.io/gorm"
 
-	"stocker/backend/internal/marketdata/adapter"
 	"stocker/backend/internal/marketdata/sync"
-	"stocker/backend/pkg/config"
 	"stocker/backend/pkg/database"
 	pb "stocker/backend/pkg/proto/marketdata/v1"
 )
 
 type Server struct {
 	pb.UnimplementedMarketDataServiceServer
-	Log    *slog.Logger
 	DB     *gorm.DB
-	Cfg    config.MarketData
 	Runner *sync.Runner
 }
 
-func New(log *slog.Logger, db *gorm.DB, cfg config.MarketData) *Server {
-	return &Server{
-		Log:    log,
-		DB:     db,
-		Cfg:    cfg,
-		Runner: &sync.Runner{DB: db, Src: adapter.NewSource(log, cfg.RateLimitRPS, cfg.BarsSource, cfg.TushareToken, cfg.TushareQPS), Cfg: cfg, Log: log},
-	}
+func New(runner *sync.Runner) *Server {
+	return &Server{DB: runner.DB, Runner: runner}
 }
 
 func (s *Server) HealthCheck(ctx context.Context, _ *pb.HealthCheckRequest) (*pb.HealthCheckResponse, error) {
@@ -44,87 +34,43 @@ func (s *Server) HealthCheck(ctx context.Context, _ *pb.HealthCheckRequest) (*pb
 
 // ---- 触发类（异步） ----
 
-func (s *Server) SyncStockList(ctx context.Context, req *pb.SyncStockListRequest) (*pb.SyncTriggerResponse, error) {
-	runID, err := s.Runner.RunAsync("stock_list", func(ctx context.Context) (any, error) {
-		return nil, s.Runner.SyncStockList(ctx, req.GetFull())
-	})
+func trigger(ctx context.Context, task sync.Task) (*pb.SyncTriggerResponse, error) {
+	id, message, err := task.Start(ctx)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "%v", err)
 	}
-	return &pb.SyncTriggerResponse{RunId: runID}, nil
+	return &pb.SyncTriggerResponse{RunId: id, Message: message}, nil
+}
+
+func (s *Server) SyncStockList(ctx context.Context, req *pb.SyncStockListRequest) (*pb.SyncTriggerResponse, error) {
+	return trigger(ctx, s.Runner.StockList(req.GetFull()))
 }
 
 func (s *Server) SyncDailyBars(ctx context.Context, req *pb.SyncDailyBarsRequest) (*pb.SyncTriggerResponse, error) {
-	codes_ := req.GetCodes()
-	mode := req.GetMode()
-	var runID int64
-	var err error
-	switch mode {
-	case pb.SyncDailyBarsRequest_MODE_BACKFILL:
-		runID, err = s.Runner.RunAsync("daily_bars_backfill", func(ctx context.Context) (any, error) {
-			return nil, s.Runner.SyncDailyBarsBackfill(ctx, codes_)
-		})
-	default: // UNSPECIFIED 视为增量
-		runID, err = s.Runner.RunAsync("daily_bars_incremental", func(ctx context.Context) (any, error) {
-			return nil, s.Runner.SyncDailyBarsIncremental(ctx, codes_)
-		})
+	if req.GetMode() == pb.SyncDailyBarsRequest_MODE_BACKFILL {
+		return trigger(ctx, s.Runner.DailyBarsBackfill(req.GetCodes()))
 	}
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, "%v", err)
-	}
-	return &pb.SyncTriggerResponse{RunId: runID}, nil
+	return trigger(ctx, s.Runner.DailyBarsIncremental(req.GetCodes()))
 }
 
 func (s *Server) SyncFinancials(ctx context.Context, req *pb.SyncFinancialsRequest) (*pb.SyncTriggerResponse, error) {
-	runID, err := s.Runner.RunAsync("financials", func(ctx context.Context) (any, error) {
-		return nil, s.Runner.SyncFinancials(ctx, req.GetCodes())
-	})
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, "%v", err)
-	}
-	return &pb.SyncTriggerResponse{RunId: runID}, nil
+	return trigger(ctx, s.Runner.Financials(req.GetCodes()))
 }
 
-func (s *Server) SyncIndexes(ctx context.Context, _ *pb.SyncIndexesRequest) (*pb.SyncTriggerResponse, error) {
-	runID, err := s.Runner.RunAsync("indexes", func(ctx context.Context) (any, error) {
-		return nil, s.Runner.SyncIndexes(ctx)
-	})
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, "%v", err)
-	}
-	return &pb.SyncTriggerResponse{RunId: runID}, nil
+func (s *Server) SyncIndexes(ctx context.Context, req *pb.SyncIndexesRequest) (*pb.SyncTriggerResponse, error) {
+	return trigger(ctx, s.Runner.Indexes())
 }
 
-func (s *Server) SyncEtfBars(ctx context.Context, _ *pb.SyncEtfBarsRequest) (*pb.SyncTriggerResponse, error) {
-	runID, err := s.Runner.RunAsync("etf_bars", func(ctx context.Context) (any, error) {
-		return nil, s.Runner.SyncEtfBars(ctx)
-	})
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, "%v", err)
-	}
-	return &pb.SyncTriggerResponse{RunId: runID}, nil
+func (s *Server) SyncEtfBars(ctx context.Context, req *pb.SyncEtfBarsRequest) (*pb.SyncTriggerResponse, error) {
+	return trigger(ctx, s.Runner.EtfBars())
 }
 
 func (s *Server) SyncBarsByDate(ctx context.Context, req *pb.SyncBarsByDateRequest) (*pb.SyncTriggerResponse, error) {
-	beg, end := req.GetBeg(), req.GetEnd()
-	runID, err := s.Runner.RunAsync("bars_by_date", func(ctx context.Context) (any, error) {
-		return nil, s.Runner.SyncDailyByDate(ctx, beg, end)
-	})
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, "%v", err)
-	}
-	return &pb.SyncTriggerResponse{RunId: runID}, nil
+	return trigger(ctx, s.Runner.DailyByDate(req.GetBeg(), req.GetEnd()))
 }
 
 func (s *Server) SyncBasics(ctx context.Context, req *pb.SyncBasicsRequest) (*pb.SyncTriggerResponse, error) {
-	maxDates, beg := int(req.GetMaxDates()), req.GetBeg()
-	runID, err := s.Runner.RunAsync("basics", func(ctx context.Context) (any, error) {
-		return nil, s.Runner.SyncBasics(ctx, maxDates, beg)
-	})
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, "%v", err)
-	}
-	return &pb.SyncTriggerResponse{RunId: runID}, nil
+	return trigger(ctx, s.Runner.Basics(int(req.GetMaxDates()), req.GetBeg()))
 }
 
 // ---- 查询类 ----

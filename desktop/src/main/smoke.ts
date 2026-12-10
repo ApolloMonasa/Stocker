@@ -2,6 +2,7 @@
 // 正常走完启动流程后，检查页面渲染与接口连通，导出报告（JSON）与截图，然后退出；退出码 0 表示通过。
 import { app, type BrowserWindow } from 'electron'
 import fs from 'node:fs'
+import { randomBytes } from 'node:crypto'
 
 export interface SmokeReport {
   ok: boolean
@@ -16,6 +17,8 @@ export interface SmokeReport {
   screenshot?: string
   consoleWarnings?: string[]
   /** 策略注册表概览（/api/v1/strategies）：按运行方式计数 */
+  reconnectBacktest?: boolean
+  username?: string
   strategies?: { total: number; stock: number; etf: number; event: number }
 }
 
@@ -40,8 +43,20 @@ export async function runSmoke(
   let exitCode = 1
   try {
     if (!booted) throw new Error(bootFailure || '后端未能启动')
-    // 导航菜单渲染出来即认为前端已加载
-    report.pageText = await waitText(win)
+    // 第二次启动必须直接恢复上次的账号，不能通过重新登录掩盖持久化问题。
+    if (process.argv.includes('--smoke-register')) {
+      const username = 'smoke_' + randomBytes(6).toString('hex')
+      const password = randomBytes(18).toString('hex')
+      await waitText(win, ['用户名', '密码'])
+      await evaluate(win, `document.querySelector('[data-node-key="register"] [role="tab"]').click()`)
+      await submitCredentials(win, username, password)
+      await waitText(win, ['退出登录', username])
+      await evaluate(win, `Array.from(document.querySelectorAll('button')).find(b => b.textContent.includes('退出登录')).click()`)
+      await waitText(win, ['用户名', '密码'])
+      await submitCredentials(win, username, password)
+    }
+    report.pageText = await waitText(win, ['选股策略推荐', 'ETF 策略', '运行状态'])
+    report.username = await evaluate(win, "fetch('/api/v1/auth/me').then(r => r.json()).then(d => d.username)")
     report.meta = await evaluate(win, "fetch('/api/v1/meta').then((r) => r.json())")
     report.healthz = await evaluate(win, "fetch('/healthz').then((r) => r.json())")
     report.strategies = await evaluate<SmokeReport['strategies']>(win, `fetch('/api/v1/strategies')
@@ -51,6 +66,10 @@ export async function runSmoke(
         const count = (kind) => list.filter((s) => s.kind === kind).length
         return { total: list.length, stock: count('stock'), etf: count('etf'), event: count('event') }
       })`)
+    if (process.argv.includes('--smoke-reconnect')) {
+      await checkReconnect(win, report.username)
+      report.reconnectBacktest = true
+    }
     report.screenshot = await capture(win, `${reportFile}.png`)
     report.ok = true
     exitCode = 0
@@ -63,15 +82,62 @@ export async function runSmoke(
   }
 }
 
-async function waitText(win: BrowserWindow, timeoutMs = 30_000): Promise<string> {
+/** 只在冒烟窗口阻断业务请求，恢复后由真实网关重新校验账号。 */
+async function checkReconnect(win: BrowserWindow, username: string | undefined): Promise<void> {
+  await evaluate(win, `Array.from(document.querySelectorAll('[role="menuitem"]')).find(e => e.textContent.includes('策略回测')).click()`)
+  await waitText(win, ['运行回测', '持仓数'])
+  await evaluate(win, `(() => {
+    const input = document.querySelector('input[role="spinbutton"]')
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '7')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    input.blur()
+  })()`)
+
+  const requests = win.webContents.session.webRequest
+  requests.onBeforeRequest((request, callback) => {
+    callback({ cancel: new URL(request.url).pathname.startsWith('/api/v1/') })
+  })
+  try {
+    await evaluate(win, "window.dispatchEvent(new Event('offline'))")
+    await waitText(win, ['暂时无法连接 Stocker'], 30_000, 'dialog:modal')
+    if (!await evaluate(win, `document.querySelector('dialog:modal') !== null &&
+        !document.querySelector('input[role="spinbutton"]').checkVisibility()`)) {
+      throw new Error('网关断开时原页面仍可见')
+    }
+  } finally {
+    requests.onBeforeRequest(null)
+  }
+  await evaluate(win, "document.querySelector('dialog button').click()")
+  await waitText(win, ['运行回测', '持仓数'])
+  const restored = await evaluate(win, `(async () => location.pathname === '/backtest' &&
+    !document.querySelector('dialog:modal') && document.querySelector('input[role="spinbutton"]').value === '7' &&
+    (await (await fetch('/api/v1/auth/me')).json()).username === ${JSON.stringify(username)})()`)
+  if (!restored) throw new Error('重连后账号、回测页或持仓数未恢复')
+  await evaluate(win, `Array.from(document.querySelectorAll('button')).find(b => b.textContent.includes('运行回测')).click()`)
+  await waitText(win, ['%'], 30_000, '.ant-statistic-content')
+}
+
+async function submitCredentials(win: BrowserWindow, username: string, password: string): Promise<void> {
+  await evaluate(win, `(() => {
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+    for (const [id, value] of Object.entries(${JSON.stringify({ username, password })})) {
+      const input = document.getElementById(id)
+      set.call(input, value)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    }
+    document.querySelector('button[type="submit"]').click()
+  })()`)
+}
+
+async function waitText(win: BrowserWindow, labels: string[], timeoutMs = 30_000, selector = 'body'): Promise<string> {
   const deadline = Date.now() + timeoutMs
   let last = ''
   while (Date.now() < deadline && !win.isDestroyed()) {
-    last = await evaluate<string>(win, 'document.body.innerText')
-    if (last.includes('选股策略推荐') && last.includes('ETF 策略') && last.includes('运行状态')) return last.slice(0, 300)
+    last = await evaluate<string>(win, `document.querySelector(${JSON.stringify(selector)})?.innerText ?? ''`)
+    if (labels.every(label => last.includes(label))) return last.slice(0, 300)
     await new Promise((resolve) => setTimeout(resolve, 300))
   }
-  throw new Error(`页面未在 ${timeoutMs / 1000} 秒内渲染出导航菜单，当前内容：${JSON.stringify(last.slice(0, 200))}`)
+  throw new Error(`页面未在 ${timeoutMs / 1000} 秒内显示预期内容，当前内容：${JSON.stringify(last.slice(0, 200))}`)
 }
 
 async function evaluate<T>(win: BrowserWindow, script: string): Promise<T> {

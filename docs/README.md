@@ -7,9 +7,9 @@
 | 文档 | 内容 | 什么时候看 |
 |---|---|---|
 | [data-conventions.md](data-conventions.md) | 数据口径约定：复权因子、财务公告日对齐、撮合与推荐口径、交易日历、数据源与限频、股票池、社区策略规则与长样本实测结论 | 改任何涉及价格、财报、撮合、调仓调度的逻辑之前 |
-| [deploy.md](deploy.md) | 云部署：构建镜像、冷启动回填、日常运维、反向代理、管理令牌与登录密钥 | 部署或升级服务器 |
+| [deploy.md](deploy.md) | 云部署：构建镜像、冷启动回填、日常运维、反向代理、会话与服务凭据 | 部署或升级服务器 |
 | [desktop.md](desktop.md) | 桌面版（Electron）：目录、构建、运行时行为、打包防呆、CI | 改 `desktop/` 或出安装包 |
-| [auth.md](auth.md) | 登录与管理令牌：接口、令牌格式、中间件、作用范围、密钥配置 | 改 `gateway/auth.go` 或排查登录问题 |
+| [auth.md](auth.md) | 统一登录：账号、会话、服务身份、升级与验收 | 改 `gateway/auth.go` 或排查登录问题 |
 
 根目录的 [README.md](../README.md) 是项目概览与快速开始；[AGENTS.md](../AGENTS.md) 是给 AI 助手看的工作区说明（架构边界、构建命令、踩过的坑），改代码前应先读。
 
@@ -19,7 +19,6 @@
 |---|---|
 | `diagrams/stocker-tree.png`（源文件 `.excalidraw`） | 系统功能结构树：网关、行情数据、策略引擎、前端界面。v1.0.0 时期绘制，未含桌面版、ETF 策略与涨停监测 |
 | `diagrams/neutralize-flow.png`（源文件 `.excalidraw`） | 因子中性化的数据流；实现见 `backend/internal/strategy/neutralize.go` |
-| `diagrams/auth-arch.png`、`diagrams/auth-flow.png` | 登录功能的架构与流程，见 [auth.md](auth.md) |
 
 `.excalidraw` 文件可用 [Excalidraw](https://excalidraw.com/) 打开编辑。
 

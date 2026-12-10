@@ -13,9 +13,9 @@ import (
 	"stocker/backend/pkg/etfs"
 )
 
-// SyncEtfBars 单独刷新 ETF 标的池日线（带 sync_runs 记录；日常随「指数与日历」同步一并执行）。
-func (r *Runner) SyncEtfBars(ctx context.Context) error {
-	return r.run(ctx, "etf_bars", func(ctx context.Context) (any, error) {
+// EtfBars 单独刷新 ETF 标的池日线（带 sync_runs 记录；日常随「指数与日历」同步一并执行）。
+func (r *Runner) EtfBars() Task {
+	return r.task(taskKey{kind: "etf_bars"}, func(ctx context.Context) (any, error) {
 		n, err := r.syncEtfBars(ctx)
 		return map[string]any{"rows": n, "etfs": len(etfs.List)}, err
 	})

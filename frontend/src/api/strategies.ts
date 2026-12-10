@@ -70,3 +70,8 @@ export function basicsProgressText(b: BasicsStatus | null | undefined, ready: bo
 export function isPickStrategy(def?: StrategyInfo) {
   return def?.category === 'pick' || def?.category === 'dividend'
 }
+
+// 网格策略和买入持有同一只 ETF 对比，其他策略和沪深 300 指数对比。
+export function benchmarkName(def?: StrategyInfo) {
+  return def?.category === 'grid' ? '持有 ETF' : '沪深300'
+}

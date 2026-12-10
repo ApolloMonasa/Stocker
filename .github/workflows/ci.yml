@@ -79,3 +79,6 @@ jobs:
 
       - name: 前端构建、桌面版类型检查
         run: make frontend-build desktop-typecheck
+
+      - name: 验收脚本单元测试
+        run: python3 -m unittest discover -s scripts -p 'test_*.py'

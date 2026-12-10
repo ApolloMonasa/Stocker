@@ -33,7 +33,7 @@ export function registerAppScheme(): void {
 
 /** 转发用的独立会话：直连、不走系统代理，避免本机代理软件拦下发往 127.0.0.1 的请求。 */
 function gatewaySession() {
-  const ses = session.fromPartition('stocker-gateway', { cache: false })
+  const ses = session.fromPartition('persist:stocker-gateway', { cache: false })
   void ses.setProxy({ mode: 'direct' })
   return ses
 }
@@ -58,18 +58,25 @@ export function installAppProtocol(target: () => string | null): void {
     if (url.host !== APP_HOST) return new Response('not found', { status: 404 })
 
     const headers = new Headers(request.headers)
+    const origin = headers.get('origin')
+    if ((origin && origin !== APP_ORIGIN) || headers.get('sec-fetch-site') === 'cross-site') {
+      return new Response('请求来源未获允许', { status: 403 })
+    }
     // 这些头描述的是渲染进程到主进程这一跳，转发时由会话按新目标重新生成
-    for (const name of ['host', 'connection', 'content-length', 'origin', 'referer']) headers.delete(name)
-    const init: RequestInit = { method: request.method, headers }
+    for (const name of ['host', 'connection', 'content-length', 'referer', 'cookie', 'authorization']) headers.delete(name)
+    const init: RequestInit = { method: request.method, headers, credentials: 'include', redirect: 'error' }
     if (request.method !== 'GET' && request.method !== 'HEAD') init.body = await request.arrayBuffer()
 
-    return withSecurityPolicy(await ses.fetch(base + url.pathname + url.search, init))
+    const response = await ses.fetch(base + url.pathname + url.search, init)
+    // Cookie 留在该实例的主进程网络分区，页面只收到业务响应。
+    if (url.pathname.startsWith('/api/v1/auth/') && request.method === 'POST') await ses.cookies.flushStore()
+    return withSecurityPolicy(response)
   })
 }
 
 function withSecurityPolicy(response: Response): Response {
-  if (!response.headers.get('content-type')?.includes('text/html')) return response
   const headers = new Headers(response.headers)
-  headers.set('content-security-policy', CONTENT_SECURITY_POLICY)
+  headers.delete('set-cookie')
+  if (headers.get('content-type')?.includes('text/html')) headers.set('content-security-policy', CONTENT_SECURITY_POLICY)
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers })
 }

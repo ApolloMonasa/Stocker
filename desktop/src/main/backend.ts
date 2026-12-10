@@ -6,7 +6,7 @@ import path from 'node:path'
 import type { Logger } from './logger'
 import { dataDir, logsDir, pgDataDir, pgHomeDir, runDir, serviceBinDir, webDir } from './paths'
 import { APP_ORIGIN } from './proxy'
-import { sleep, tail } from './proc'
+import { run, sleep, tail } from './proc'
 import { BUSINESS_TIMEZONE, EmbeddedPostgres } from './postgres'
 import { ensureUserFiles, readSecrets } from './settings'
 import { reapOrphanHelpers, ServiceManager, type ServiceExitListener } from './services'
@@ -79,6 +79,10 @@ export class Backend {
     progress('准备运行目录')
     await ensureUserFiles()
     ensureCurrent()
+    const provision = await run(path.join(serviceBinDir(), process.platform === 'win32' ? 'gateway.exe' : 'gateway'),
+      ['-init-pki'], { cwd: dataDir(), env: { ...process.env, STOCKER_PKI_DIR: path.join(dataDir(), 'pki') } })
+    if (provision.code !== 0) throw new Error(`无法初始化服务凭据：${provision.stderr || provision.error?.message}`)
+    ensureCurrent()
     const orphans = await this.services.reapOrphans(serviceBinDir())
     if (orphans) this.log.warn('orphaned services terminated', { count: orphans })
     const helpers = await reapOrphanHelpers(process.execPath, this.log)
@@ -133,6 +137,8 @@ export class Backend {
       STRATEGY_GRPC_ADDR: `127.0.0.1:${p.strategy}`,
       GATEWAY_STATIC_DIR: webDir(),
       CORS_ORIGINS: APP_ORIGIN,
+      SESSION_COOKIE_SECURE: 'false',
+      STOCKER_PKI_DIR: path.join(dataDir(), 'pki'),
       // 调度与日期口径固定为北京时间：TZ 供类 Unix 与 PostgreSQL 使用，TZ_NAME 供 Go 服务在 Windows 上使用
       TZ: BUSINESS_TIMEZONE,
       TZ_NAME: BUSINESS_TIMEZONE,

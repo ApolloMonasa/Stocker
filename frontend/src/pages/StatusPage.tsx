@@ -1,9 +1,9 @@
 import { useRef, useState } from 'react'
-import { App, Button, Card, Empty, Input, Radio, Space, Table, Tag, Typography } from 'antd'
+import { App, Button, Card, Empty, Radio, Space, Table, Tag, Typography } from 'antd'
 import { SyncOutlined, ThunderboltOutlined, LineChartOutlined } from '@ant-design/icons'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ColumnsType } from 'antd/es/table'
-import { ADMIN_TOKEN_KEY, fetchRuns, triggerRunStrategy, triggerSync, triggerTrack } from '../api/client'
+import { fetchRuns, triggerRunStrategy, triggerSync, triggerTrack } from '../api/client'
 import { useStrategies } from '../api/strategies'
 import type { RunItem } from '../api/types'
 
@@ -164,6 +164,7 @@ export default function StatusPage() {
   }
 
   const columns: ColumnsType<RunItem> = [
+    { title: '编号', dataIndex: 'id', width: 80 },
     { title: '开始时间', dataIndex: 'started_at', width: 160 },
     {
       title: '任务',
@@ -203,7 +204,7 @@ export default function StatusPage() {
             onClick={() =>
               withBusy('stock_list', async () => {
                 const r = await triggerSync('stock_list')
-                return { msg: `股票列表同步已触发（run_id=${r.run_id}）` }
+                return { msg: r.message || `股票列表同步已触发（run_id=${r.run_id}）` }
               })
             }
           >
@@ -216,7 +217,7 @@ export default function StatusPage() {
             onClick={() =>
               withBusy('incremental', async () => {
                 const r = await triggerSync('incremental')
-                return { msg: `增量同步已触发（run_id=${r.run_id}）` }
+                return { msg: r.message || `增量同步已触发（run_id=${r.run_id}）` }
               })
             }
           >
@@ -229,7 +230,7 @@ export default function StatusPage() {
             onClick={() =>
               withBusy('financials', async () => {
                 const r = await triggerSync('financials')
-                return { msg: `财务同步已触发（run_id=${r.run_id}），全市场约需 20~30 分钟` }
+                return { msg: r.message || `财务同步已触发（run_id=${r.run_id}），全市场约需 20~30 分钟` }
               })
             }
           >
@@ -242,7 +243,7 @@ export default function StatusPage() {
             onClick={() =>
               withBusy('indexes', async () => {
                 const r = await triggerSync('indexes')
-                return { msg: `指数与日历同步已触发（run_id=${r.run_id}）` }
+                return { msg: r.message || `指数与日历同步已触发（run_id=${r.run_id}）` }
               })
             }
           >
@@ -255,7 +256,7 @@ export default function StatusPage() {
             onClick={() =>
               withBusy('etf', async () => {
                 const r = await triggerSync('etf')
-                return { msg: `ETF 行情同步已触发（run_id=${r.run_id}）` }
+                return { msg: r.message || `ETF 行情同步已触发（run_id=${r.run_id}）` }
               })
             }
           >
@@ -268,7 +269,7 @@ export default function StatusPage() {
             onClick={() =>
               withBusy('basics', async () => {
                 const r = await triggerSync('basics')
-                return { msg: `每日指标同步已触发（run_id=${r.run_id}）：只取最新交易日的截面，已有或当天数据未发布（17:00 后）则不调用` }
+                return { msg: r.message || `每日指标同步已触发（run_id=${r.run_id}）：只取最新交易日的截面，已有或当天数据未发布（17:00 后）则不调用` }
               })
             }
           >
@@ -282,7 +283,7 @@ export default function StatusPage() {
               withBusy('basics_backfill', async () => {
                 const r = await triggerSync('basics_backfill', { count: '5' })
                 return {
-                  msg: `每日指标历史补数已触发（run_id=${r.run_id}）：Tushare 限 1 次/小时、5 次/天，一次通常只能补 1 个决策日；系统每半小时自动续补，不必反复点击`,
+                  msg: r.message || `每日指标历史补数已触发（run_id=${r.run_id}）：Tushare 限 1 次/小时、5 次/天，一次通常只能补 1 个决策日；系统每半小时自动续补，不必反复点击`,
                 }
               })
             }
@@ -327,18 +328,6 @@ export default function StatusPage() {
           >
             运行策略
           </Button>
-          <Input.Password
-            size="small"
-            style={{ width: 140 }}
-            placeholder="管理令牌"
-            defaultValue={localStorage.getItem(ADMIN_TOKEN_KEY) ?? ''}
-            onChange={(e) => {
-              const v = e.target.value.trim()
-              if (v) localStorage.setItem(ADMIN_TOKEN_KEY, v)
-              else localStorage.removeItem(ADMIN_TOKEN_KEY)
-            }}
-            title="公网部署设置了 ADMIN_TOKEN 时填写；本地部署留空"
-          />
         </Space>
       </div>
       {/* 说明分条列出：定时任务、每日指标的滴灌、冷启动顺序，挤成一段就没法读了 */}

@@ -21,8 +21,9 @@ const keep = args.includes('--keep')
 
 const log = (...parts) => console.log('[smoke]', ...parts)
 
-function launch(userData, report) {
+function launch(userData, report, first) {
   const common = [`--user-data-dir=${userData}`, `--smoke-report=${report}`]
+  common.push(first ? '--smoke-register' : '--smoke-reconnect')
   if (process.platform === 'linux' && process.env.STOCKER_SMOKE_HEADLESS) {
     // 这类环境里也没有可用的 SUID 沙箱：不关掉的话 Chromium 一启动就中止，到不了页面
     common.push('--ozone-platform=headless', '--disable-gpu', '--no-sandbox')
@@ -40,7 +41,7 @@ async function run(label, userData) {
   // 启动前先记下机器上已有的 Stocker 后端进程：同一台机器上可能正开着一个正常的 Stocker
   // （命令行里同样有 resources/backend/…），不能把它算成这次测试留下的
   const before = new Set(backendProcesses().map((line) => line.split(/\s/, 1)[0]))
-  const child = launch(userData, reportFile)
+  const child = launch(userData, reportFile, label === 'first')
   const output = []
   child.stdout.on('data', (d) => output.push(d.toString()))
   child.stderr.on('data', (d) => output.push(d.toString()))
@@ -72,6 +73,22 @@ function backendProcesses() {
     .filter((line) => !line.includes('ps -eo') && !line.includes('smoke.mjs'))
 }
 
+// 在首次正常退出后的临时数据库中准备回测行情，各平台的冒烟都无需调用外部行情接口。
+function seedBacktest(userData) {
+  const appDir = appArg && path.dirname(path.resolve(DESKTOP_DIR, appArg))
+  const backendDir = appDir
+    ? path.join(appDir, process.platform === 'darwin' ? '../Resources' : 'resources', 'backend')
+    : path.join(DESKTOP_DIR, 'resources', `${process.platform}-${process.arch}`)
+  const postgres = path.join(backendDir, 'pg/bin', process.platform === 'win32' ? 'postgres.exe' : 'postgres')
+  const input = [
+    "INSERT INTO trade_calendar SELECT to_char(d,'YYYY-MM-DD'), true FROM generate_series(current_date-240,current_date-1,'1 day') d WHERE extract(isodow FROM d)<=5;",
+    "INSERT INTO stocks(code,name,list_date) VALUES ('SMOKE','验收样本','2010-01-01');",
+    "INSERT INTO daily_bars(stock_code,trade_date,open,high,low,close,amount) SELECT 'SMOKE',date,10,10,10,10,1e9 FROM trade_calendar;",
+    "INSERT INTO index_bars(index_code,trade_date,open,high,low,close) SELECT '000300',date,100,100,100,100 FROM trade_calendar;",
+  ].join('\n') + '\n'
+  execFileSync(postgres, ['--single', '-D', path.join(userData, 'pgdata'), 'postgres'], { input, encoding: 'utf8' })
+}
+
 const userData = await fs.mkdtemp(path.join(os.tmpdir(), 'stocker-smoke-'))
 try {
   // 第一次启动：全新数据目录，走 initdb 建库
@@ -90,13 +107,23 @@ try {
   assert(!existsSync(path.join(userData, 'run', 'services.json')), '服务 pid 文件未清理')
 
   // 第二次启动：复用数据目录，不应再次初始化数据库
+  seedBacktest(userData)
   const again = await run('second', userData)
   assert(again.code === 0, `二次启动失败（exit=${again.code}）`)
   assert(again.report?.ok === true, '二次启动报告未通过')
+  assert(report.username && again.report.username === report.username, '重启后应恢复首次登录的同一账号')
   assert(existsSync(path.join(userData, 'pgdata', 'PG_VERSION')), '数据目录应保持可用')
+  assert(again.report.reconnectBacktest === true, '重连回测验收未通过')
   assert(again.leftovers.length === 0, `二次退出后有遗留进程：\n${again.leftovers.join('\n')}`)
 
   log('全部通过；截图与报告：', path.join(userData, 'smoke-first.json'))
+  if (process.env.STOCKER_SMOKE_EVIDENCE_DIR) {
+    const evidence = process.env.STOCKER_SMOKE_EVIDENCE_DIR
+    await fs.mkdir(evidence, { recursive: true })
+    for (const label of ['first', 'second']) {
+      await fs.copyFile(path.join(userData, `smoke-${label}.json`), path.join(evidence, `${label}.json`))
+    }
+  }
   if (!keep) await fs.rm(userData, { recursive: true, force: true })
 } catch (err) {
   console.error(err.message)

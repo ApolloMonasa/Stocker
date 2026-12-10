@@ -40,15 +40,13 @@ func (s *Server) strategyInfo(ctx context.Context, st database.Strategy, hasBasi
 		} else {
 			info.Scheduled = true // multi_factor：自始随定时任务运行
 		}
-		var lastWeek string
-		s.DB.WithContext(ctx).Model(&database.Recommendation{}).
-			Where("strategy_id = ?", st.ID).Order("week DESC").Limit(1).Pluck("week", &lastWeek)
-		var n int64
-		if lastWeek != "" {
-			s.DB.WithContext(ctx).Model(&database.Recommendation{}).
-				Where("strategy_id = ? AND week = ?", st.ID, lastWeek).Count(&n)
+		var latest struct {
+			Week  string
+			Count int32
 		}
-		info.LastWeek, info.LastCount = lastWeek, int32(n)
+		s.visibleRecommendations(ctx, &st).Select("week, COUNT(*) AS count").
+			Group("week").Order("week DESC").Limit(1).Scan(&latest)
+		info.LastWeek, info.LastCount = latest.Week, latest.Count
 	}
 	return info
 }
@@ -86,6 +84,9 @@ func summaryOf(res *BacktestResult, start, end string) *pb.BacktestSummary {
 			return 0
 		}
 		return f
+	}
+	if len(res.Curve) > 0 {
+		start, end = res.Curve[0].Date, res.Curve[len(res.Curve)-1].Date
 	}
 	return &pb.BacktestSummary{
 		Ok: res.OK, Message: res.Message, StartDate: start, EndDate: end,

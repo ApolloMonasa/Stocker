@@ -1,6 +1,6 @@
 .PHONY: help tools proto db-up db-down db-backup db-logs backend-build backend-test backend-vet \
         backend-fmt backend-fmt-check backend-lint frontend-build desktop-typecheck check \
-        run-gateway run-market-data run-strategy dev-frontend dev image
+        init-pki run-gateway run-market-data run-strategy dev-frontend dev image
 
 GOPATH_BIN := $(shell go env GOPATH)/bin
 export PATH := $(GOPATH_BIN):$(HOME)/.local/bin:$(PATH)
@@ -70,14 +70,18 @@ desktop-typecheck: ## 桌面版主进程代码的 TypeScript 类型检查
 	cd desktop && npm run typecheck
 
 check: backend-fmt-check backend-vet backend-lint backend-build backend-test frontend-build desktop-typecheck ## 提交前检查：格式、vet、staticcheck、编译、后端测试、前端构建、桌面版类型检查
+	python3 -m unittest discover -s scripts -p 'test_*.py'
 
-run-gateway: ## 单独运行 gateway
+init-pki:
+	cd backend && go run ./cmd/gateway -init-pki
+
+run-gateway: init-pki ## 单独运行 gateway
 	cd backend && go run ./cmd/gateway
 
-run-market-data: ## 单独运行 market-data
+run-market-data: init-pki ## 单独运行 market-data
 	cd backend && go run ./cmd/market-data
 
-run-strategy: ## 单独运行 strategy
+run-strategy: init-pki ## 单独运行 strategy
 	cd backend && go run ./cmd/strategy
 
 dev-frontend: ## 单独运行前端

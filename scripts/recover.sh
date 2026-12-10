@@ -21,6 +21,7 @@ done
 
 # 2. 后端服务（已在监听则跳过；go run 首次编译需十几秒）
 cd "$ROOT/backend" || exit 1
+go run ./cmd/gateway -init-pki || exit 1
 if ! ss -tln 2>/dev/null | grep -q ':9091'; then
   nohup go run ./cmd/market-data > /var/tmp/market-data-svc.log 2>&1 &
   log "market-data(:9091) 启动中 → /var/tmp/market-data-svc.log"

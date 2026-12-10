@@ -11,7 +11,7 @@ Go 微服务 ×3 + React 前端（monorepo），服务间 gRPC，PostgreSQL 存�
 
 | 组件 | 端口 | 职责 |
 |---|---|---|
-| gateway | :8080 (HTTP) | 对外 REST API、CORS、可选的注册 / 登录、管理令牌、托管前端 |
+| gateway | :8080 (HTTP) | 对外 REST API、CORS、统一注册 / 登录、会话鉴权、托管前端 |
 | market-data | :9091 (gRPC) | 公开接口抓取：股票列表、日K、指数、ETF、财务指标、每日指标（股息率/市值） |
 | strategy | :9092 (gRPC) | 策略注册表、选股打分、周度 / 月度推荐、ETF 信号、绩效跟踪、回测 |
 | frontend | :5173 (dev) | Vite + React 18 + TS + Ant Design 5 双主题 |
@@ -31,7 +31,7 @@ make dev          # 启动 PostgreSQL + 三服务 + 前端，Ctrl-C 全部退出
 浏览器打开 http://localhost:5173 ；健康检查 http://localhost:8080/healthz 。
 
 - 首次使用是空库：在「运行状态」页依次同步股票列表、指数、行情、财务（步骤与耗时见 [docs/deploy.md](docs/deploy.md) 的「冷启动」）。
-- 面板不登录也能完整使用；顶栏可注册 / 登录，登录只用于识别身份，不隔离数据（见 [docs/auth.md](docs/auth.md)）。
+- 打开面板先注册或登录，账号在本实例内通用。所有已登录账号共享推荐和绩效，均能执行管理操作（见 [docs/auth.md](docs/auth.md)）。
 
 ## 常用命令
 

@@ -24,56 +24,34 @@ export const api = axios.create({
 })
 
 // ---------- 登录态 ----------
-const TOKEN_KEY = 'stocker-auth-token'
-const USER_KEY = 'stocker-auth-user'
+// 升级时清除旧版本保存在浏览器中的凭据。
+for (const key of ['stocker-auth-token', 'stocker-auth-user', 'stocker-admin-token']) localStorage.removeItem(key)
 
 export interface AuthUser {
   user_id: number
   username: string
 }
 
-export function getAuthUser(): AuthUser | null {
-  const t = localStorage.getItem(TOKEN_KEY)
-  const raw = localStorage.getItem(USER_KEY)
-  if (!t || !raw) return null
-  try {
-    return JSON.parse(raw) as AuthUser
-  } catch {
-    return null
+api.interceptors.response.use(undefined, (error) => {
+  const status = error.response?.status
+  const checkSession = status === 401 || status === 502 || status === 503 || status === 504 || error.code === 'ERR_NETWORK'
+  if (checkSession && !error.config?.url?.startsWith('/auth/')) {
+    window.dispatchEvent(new Event('stocker-session-check'))
   }
-}
-
-export function saveAuth(token: string, user: AuthUser) {
-  localStorage.setItem(TOKEN_KEY, token)
-  localStorage.setItem(USER_KEY, JSON.stringify(user))
-}
-
-export function clearAuth() {
-  localStorage.removeItem(TOKEN_KEY)
-  localStorage.removeItem(USER_KEY)
-}
-
-// 所有请求自动携带 Bearer token（未登录则不带，网关按默认用户兼容处理）
-api.interceptors.request.use((config) => {
-  const t = localStorage.getItem(TOKEN_KEY)
-  if (t) config.headers.Authorization = `Bearer ${t}`
-  return config
+  return Promise.reject(error)
 })
 
-export async function register(username: string, password: string): Promise<AuthUser> {
-  const resp = await api.post<AuthUser & { token: string }>('/auth/register', { username, password })
-  saveAuth(resp.data.token, { user_id: resp.data.user_id, username: resp.data.username })
-  return resp.data
+export async function authenticate(mode: 'register' | 'login', username: string, password: string): Promise<AuthUser> {
+  return (await api.post<AuthUser>(`/auth/${mode}`, { username, password })).data
 }
 
-export async function login(username: string, password: string): Promise<AuthUser> {
-  const resp = await api.post<AuthUser & { token: string }>('/auth/login', { username, password })
-  saveAuth(resp.data.token, { user_id: resp.data.user_id, username: resp.data.username })
-  return resp.data
+export async function fetchMe(): Promise<AuthUser | null> {
+  const r = await api.get<AuthUser>('/auth/me', { timeout: 8000, validateStatus: (s) => s === 200 || s === 401 })
+  return r.status === 200 ? r.data : null
 }
 
-export async function fetchMe(): Promise<AuthUser & { authenticated: boolean }> {
-  return (await api.get<AuthUser & { authenticated: boolean }>('/auth/me')).data
+export async function logout() {
+  await api.post('/auth/logout', {}, { validateStatus: (s) => s === 204 || s === 401 })
 }
 
 export async function fetchMeta(): Promise<Meta> {
@@ -146,25 +124,18 @@ export async function fetchBacktest(params: Record<string, string>): Promise<Bac
   return withZeros(r)
 }
 
-// 管理令牌（公网部署时由运维在 .env 设置 ADMIN_TOKEN，页面「运行状态」可配置）
-export const ADMIN_TOKEN_KEY = 'stocker-admin-token'
-function adminHeaders(): Record<string, string> {
-  const t = localStorage.getItem(ADMIN_TOKEN_KEY)
-  return t ? { 'X-Admin-Token': t } : {}
-}
-
 export async function triggerSync(kind: string, extraParams?: Record<string, string>): Promise<AdminActionResponse> {
   return (
-    await api.post<AdminActionResponse>('/admin/sync', {}, { params: { kind, ...extraParams }, headers: adminHeaders(), timeout: 600_000 })
+    await api.post<AdminActionResponse>('/admin/sync', {}, { params: { kind, ...extraParams }, timeout: 600_000 })
   ).data
 }
 
 export async function triggerRunStrategy(strategy = 'multi_factor'): Promise<AdminActionResponse> {
-  return (await api.post<AdminActionResponse>('/admin/run-strategy', {}, { params: { strategy }, headers: adminHeaders(), timeout: 600_000 })).data
+  return (await api.post<AdminActionResponse>('/admin/run-strategy', {}, { params: { strategy }, timeout: 600_000 })).data
 }
 
 export async function triggerTrack(): Promise<AdminActionResponse> {
-  return (await api.post<AdminActionResponse>('/admin/track', {}, { headers: adminHeaders() })).data
+  return (await api.post<AdminActionResponse>('/admin/track', {})).data
 }
 
 export async function optimizePortfolio(req: OptimizeRequest): Promise<OptimizeResult> {

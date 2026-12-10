@@ -31,6 +31,7 @@ func TestBasicsStrategiesEndToEnd(t *testing.T) {
 	ctx := context.Background()
 
 	const dataDate, snapDate = "2026-12-04", "2026-11-27" // 最新交易日；上周五的决策日（11-30 开盘执行）
+	s.Now = func() time.Time { return time.Date(2026, 12, 4, 18, 0, 0, 0, shanghai) }
 	var latest string
 	tx.Model(&database.DailyBar{}).Select("COALESCE(MAX(trade_date), '')").Scan(&latest)
 	if latest != dataDate {
