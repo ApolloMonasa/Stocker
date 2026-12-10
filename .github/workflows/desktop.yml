@@ -46,7 +46,6 @@ jobs:
           - name: macOS (Apple Silicon / Intel)
             os: macos-15
             platform: mac
-            app: release/mac-arm64/Stocker.app/Contents/MacOS/Stocker
     runs-on: ${{ matrix.os }}
     env:
       STOCKER_SMOKE_HEADLESS: ${{ matrix.headless || '' }}
@@ -101,20 +100,8 @@ jobs:
           if (!(Test-Path $app)) { throw "找不到安装后的 Stocker.exe" }
           "CANDIDATE_APP=$app" >> $env:GITHUB_ENV
 
-      - name: 安装 macOS 候选包
-        if: runner.os == 'macOS'
-        working-directory: desktop
-        run: |
-          dmg=(release/*-arm64-mac.dmg)
-          mkdir -p "$RUNNER_TEMP/stocker-evidence"
-          shasum -a 256 "${dmg[0]}" > "$RUNNER_TEMP/stocker-evidence/installer.sha256"
-          mount=$(mktemp -d "$RUNNER_TEMP/stocker-dmg.XXXXXX")
-          hdiutil attach -readonly -nobrowse -mountpoint "$mount" "${dmg[0]}"
-          trap 'hdiutil detach "$mount"' EXIT
-          ditto "$mount/Stocker.app" "$RUNNER_TEMP/Stocker.app"
-          echo "CANDIDATE_APP=$RUNNER_TEMP/Stocker.app/Contents/MacOS/Stocker" >> "$GITHUB_ENV"
-
       - name: 验收登录、重启与断线恢复
+        if: runner.os != 'macOS'
         working-directory: desktop
         shell: bash
         env:
@@ -125,22 +112,98 @@ jobs:
           echo "$GITHUB_SHA" > "$STOCKER_SMOKE_EVIDENCE_DIR/revision.txt"
 
       - uses: actions/upload-artifact@v7
+        if: runner.os != 'macOS'
         with:
           name: acceptance-${{ matrix.platform }}
           path: ${{ runner.temp }}/stocker-evidence/
           if-no-files-found: error
 
       - uses: actions/upload-artifact@v7
+        if: runner.os != 'macOS'
         with:
           name: stocker-${{ matrix.platform }}
           path: desktop/release/*
           if-no-files-found: error
           retention-days: 14
 
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'macOS'
+        with:
+          name: stocker-mac-zip
+          path: desktop/release/*-mac.zip
+          if-no-files-found: error
+          retention-days: 14
+
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'macOS'
+        with:
+          name: stocker-mac-arm64-dmg
+          path: desktop/release/*-arm64-mac.dmg
+          if-no-files-found: error
+          retention-days: 14
+
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'macOS'
+        with:
+          name: stocker-mac-x64-dmg
+          path: desktop/release/*-x64-mac.dmg
+          if-no-files-found: error
+          retention-days: 14
+
+  macos-acceptance:
+    name: macOS DMG (${{ matrix.arch }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            arch: arm64
+          - os: macos-15-intel
+            arch: x64
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - uses: actions/download-artifact@v8
+        with:
+          name: stocker-mac-${{ matrix.arch }}-dmg
+          path: ${{ runner.temp }}/stocker-installer
+      - name: 安装 DMG 并验收登录、重启与断线恢复
+        working-directory: desktop
+        env:
+          MAC_ARCH: ${{ matrix.arch }}
+          STOCKER_SMOKE_EVIDENCE_DIR: ${{ runner.temp }}/stocker-evidence
+        run: |
+          test "$(node -p 'process.arch')" = "$MAC_ARCH"
+          mkdir -p "$STOCKER_SMOKE_EVIDENCE_DIR"
+          installer="$RUNNER_TEMP/stocker-installer"
+          (cd "$installer" && shasum -a 256 *-"$MAC_ARCH"-mac.dmg) > "$STOCKER_SMOKE_EVIDENCE_DIR/installer.sha256"
+          mount=$(mktemp -d "$RUNNER_TEMP/stocker-dmg.XXXXXX")
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$installer"/*-"$MAC_ARCH"-mac.dmg
+          trap 'hdiutil detach "$mount"' EXIT
+          app="$RUNNER_TEMP/Stocker.app"
+          ditto "$mount/Stocker.app" "$app"
+          cmp ../frontend/src/assets/login-cover.webp "$app"/Contents/Resources/web/assets/login-cover-*.webp
+          codesign --verify --deep --strict "$app"
+          codesign -dv --verbose=2 "$app" 2> "$STOCKER_SMOKE_EVIDENCE_DIR/codesign.txt"
+          node scripts/smoke.mjs --app "$app/Contents/MacOS/Stocker"
+          echo "$GITHUB_SHA" > "$STOCKER_SMOKE_EVIDENCE_DIR/revision.txt"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: acceptance-mac-${{ matrix.arch }}
+          path: ${{ runner.temp }}/stocker-evidence/
+          if-no-files-found: error
+
   release:
     name: Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [build, macos-acceptance]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v8

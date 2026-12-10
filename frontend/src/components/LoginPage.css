@@ -1,0 +1,123 @@
+.login-page {
+  /* 封面右侧是玻璃 K 线，左侧的留白给表单。 */
+  display: grid;
+  grid-template-columns: clamp(400px, 39%, 600px) 1fr;
+  min-height: 100vh;
+  min-height: 100dvh;
+  background: #09080e url('../assets/login-cover.webp') right center / cover no-repeat;
+  --login-pane: radial-gradient(ellipse at 100% 78%, rgb(167 139 250 / 22%), transparent 55%),
+    linear-gradient(145deg, rgb(246 248 255 / 95%), rgb(225 224 243 / 84%));
+  --login-field: rgb(255 255 255 / 54%);
+  --login-rule: rgb(59 51 93 / 18%);
+  --login-button: var(--primary-strong);
+  --login-button-text: white;
+}
+
+:root[data-theme='dark'] .login-page {
+  --login-pane: radial-gradient(ellipse at 100% 78%, rgb(153 118 228 / 15%), transparent 55%),
+    linear-gradient(145deg, rgb(34 29 46 / 79%), rgb(19 17 31 / 75%));
+  --login-field: rgb(245 239 255 / 6%);
+  --login-rule: rgb(227 214 255 / 18%);
+  --login-button: #c5b1fa;
+  --login-button-text: #20182e;
+}
+
+.login-pane {
+  display: grid;
+  place-items: center;
+  padding: 48px clamp(32px, 4.5vw, 88px);
+  background: var(--login-pane);
+  border-inline-end: 1px solid var(--glass-highlight);
+  box-shadow: inset -1px 0 rgb(255 255 255 / 12%);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(140%);
+  backdrop-filter: blur(var(--glass-blur)) saturate(140%);
+}
+
+.login-content {
+  width: min(100%, 368px);
+  min-width: 0;
+}
+
+.login-brand { margin-bottom: clamp(32px, 6vh, 58px); }
+.login-brand h1 {
+  color: var(--text);
+  font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  font-size: clamp(62px, 5.8vw, 86px);
+  font-weight: 650;
+  letter-spacing: -0.055em;
+  line-height: 1.05;
+  margin: 0;
+}
+.login-brand p {
+  margin: 12px 0 0;
+  font-size: 17px;
+  letter-spacing: 0.08em;
+  color: var(--text-2);
+}
+
+.login-content .ant-tabs-nav { margin-bottom: 24px; }
+.login-content .ant-tabs-nav::before { border-color: var(--login-rule); }
+.login-content .ant-tabs-tab {
+  padding: 8px 0 12px;
+  font-size: 16px;
+  font-weight: 600;
+}
+.login-content .ant-form-item { margin-bottom: 22px; }
+.login-content .ant-form-item-label > label { font-weight: 550; }
+.login-content .ant-input-outlined {
+  background: var(--login-field);
+  border-color: var(--login-rule);
+}
+.login-content .ant-input-outlined:hover,
+.login-content .ant-input-outlined:focus-within {
+  border-color: var(--primary);
+}
+.login-content .ant-input-status-error,
+.login-content .ant-input-status-error:focus-within { border-color: var(--ant-color-error, #e05b68); }
+.login-content .ant-input-lg,
+.login-content .ant-input-affix-wrapper-lg { min-height: 46px; }
+.login-content .ant-input-affix-wrapper .ant-input { min-height: 0; }
+.login-content input::placeholder { color: var(--text-2); }
+.login-content .ant-btn-primary {
+  height: 48px;
+  font-weight: 600;
+  background: var(--login-button);
+  color: var(--login-button-text);
+  box-shadow: inset 0 1px rgb(255 255 255 / 20%);
+}
+.login-content .ant-btn-primary:not(:disabled):hover,
+.login-content .ant-btn-primary:not(:disabled):active {
+  background: color-mix(in srgb, var(--login-button) 92%, var(--text));
+  color: var(--login-button-text);
+}
+.login-note {
+  margin: 16px 0 0;
+  color: var(--text-2);
+  text-align: center;
+  font-size: 13px;
+}
+
+@media (min-width: 681px) and (max-height: 680px) {
+  .login-pane { padding-block: 22px; }
+  .login-brand { margin-bottom: 24px; }
+}
+
+@media (max-width: 680px) {
+  .login-page {
+    --login-art-height: clamp(118px, 22svh, 210px);
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: var(--login-art-height) 1fr;
+    background-position: right top;
+    background-size: auto calc(var(--login-art-height) * 1.2);
+  }
+  .login-pane {
+    grid-row: 2;
+    padding: 32px 24px max(32px, env(safe-area-inset-bottom));
+    border-inline-end: 0;
+    border-top: 1px solid var(--glass-highlight);
+    box-shadow: inset 0 1px rgb(255 255 255 / 12%);
+  }
+  .login-brand { margin-bottom: 28px; }
+  .login-brand h1 { font-size: 54px; }
+  .login-brand p { margin-top: 6px; font-size: 15px; }
+}

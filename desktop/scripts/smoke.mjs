@@ -95,6 +95,7 @@ try {
   assert(first.code === 0, `首次启动失败（exit=${first.code}）`)
   const report = first.report ?? {}
   assert(report.ok === true, `首次启动报告未通过：${JSON.stringify(report)}`)
+  assert(report.loginCover?.width > 0 && report.loginCover?.height > 0, '全窗口登录页的封面图未加载')
   assert(JSON.stringify(report.healthz).includes('"status":"ok"'), '健康检查未通过')
   assert(String(report.pageText).includes('选股策略推荐'), '页面未渲染出导航菜单')
   // 策略注册表在 strategy 服务启动时就写入，空库也应有全部策略：内置 3 + 社区选股 13 + ETF 11 + 涨停监测 1
@@ -119,6 +120,8 @@ try {
   if (process.env.STOCKER_SMOKE_EVIDENCE_DIR) {
     const evidence = process.env.STOCKER_SMOKE_EVIDENCE_DIR
     await fs.mkdir(evidence, { recursive: true })
+    const loginScreenshot = path.join(userData, 'smoke-first.json.login.png')
+    if (existsSync(loginScreenshot)) await fs.copyFile(loginScreenshot, path.join(evidence, 'login.png'))
     for (const label of ['first', 'second']) {
       await fs.copyFile(path.join(userData, `smoke-${label}.json`), path.join(evidence, `${label}.json`))
     }

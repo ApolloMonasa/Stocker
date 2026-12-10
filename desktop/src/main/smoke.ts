@@ -16,6 +16,7 @@ export interface SmokeReport {
   healthz?: unknown
   screenshot?: string
   consoleWarnings?: string[]
+  loginCover?: { width: number; height: number }
   /** 策略注册表概览（/api/v1/strategies）：按运行方式计数 */
   reconnectBacktest?: boolean
   username?: string
@@ -48,6 +49,21 @@ export async function runSmoke(
       const username = 'smoke_' + randomBytes(6).toString('hex')
       const password = randomBytes(18).toString('hex')
       await waitText(win, ['用户名', '密码'])
+      report.loginCover = await evaluate(win, `(async () => {
+        const page = document.querySelector('main.login-page')
+        const rect = page?.getBoundingClientRect()
+        if (!rect || rect.left !== 0 || rect.top !== 0 ||
+            Math.abs(rect.width - document.documentElement.clientWidth) > 1 || rect.height + 1 < innerHeight) {
+          throw new Error('登录页未铺满窗口')
+        }
+        const url = /^url\\("([^"]+)"\\)$/.exec(getComputedStyle(page).backgroundImage)
+        if (!url) throw new Error('登录页缺少封面背景')
+        const image = new Image()
+        image.src = url[1]
+        await image.decode()
+        return { width: image.naturalWidth, height: image.naturalHeight }
+      })()`)
+      if (process.env.STOCKER_SMOKE_EVIDENCE_DIR) await capture(win, `${reportFile}.login.png`)
       await evaluate(win, `document.querySelector('[data-node-key="register"] [role="tab"]').click()`)
       await submitCredentials(win, username, password)
       await waitText(win, ['退出登录', username])
