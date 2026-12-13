@@ -110,11 +110,17 @@ try {
   const after = await gpuSeconds()
   if (before != null && after != null) report.idleGpuProcessCpuSeconds = after - before
 
-  // Event Timing 包含排队、处理和下一帧呈现。未上报的短事件用状态变化后两帧的耗时估计。
+  // Event Timing 包含排队、处理和下一帧呈现。未上报的短事件用点击后的两帧估计，
+  // 与弹窗退出动画结束、内容销毁的时间分开记录。
   report.viewport = await page.evaluate(() => {
     window.clickTimes = []
     document.addEventListener('click', e => {
-      if (e.isTrusted) window.clickTimes.push({ start: e.timeStamp })
+      if (!e.isTrusted) return
+      const sample = { start: e.timeStamp }
+      window.clickTimes.push(sample)
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        sample.frame = Math.round(performance.now() - sample.start)
+      }))
     }, true)
     new PerformanceObserver(list => {
       for (const event of list.getEntries()) {
@@ -155,21 +161,28 @@ try {
     const theme = await page.evaluate(() => document.documentElement.dataset.theme)
     await measure(i, 'theme', button('切换主题'), () =>
       page.waitForFunction(previous => document.documentElement.dataset.theme !== previous, theme))
-    await measure(i, 'open', open, () => field.waitFor())
-    await measure(i, 'close', close, () => dialog.waitFor({ state: 'hidden' }))
+    // 按帧观察，避免定位器默认的退避轮询给关闭时间多算数百毫秒。
+    await measure(i, 'open', open, () => page.waitForFunction(() =>
+      document.getElementById('tushare-token')?.getClientRects().length > 0))
+    await measure(i, 'close', close, () => page.waitForFunction(() =>
+      !document.getElementById('tushare-token')))
     console.log('已完成', i + 1, '/', rounds, '轮')
   }
   // 在一轮交互和动画结束后再读取异步上报的绘制结果。
   const clicks = await page.evaluate(() => window.clickTimes)
   for (const sample of report.samples) {
-    sample.paint = clicks[sample.count].paint
+    const click = clicks[sample.count]
+    if (click.paint != null) sample.paint = click.paint
+    else sample.frame = click.frame
+    assert(Number.isFinite(sample.paint ?? sample.frame), '没有收到点击的画面反馈')
     delete sample.count
   }
   report.elapsed = Math.round((Date.now() - start) / 1000)
-  const times = report.samples.map(s => s.paint ?? s.settled).sort((a, b) => a - b)
+  const times = report.samples.map(s => s.paint ?? s.frame).sort((a, b) => a - b)
   report.p95 = times[Math.ceil(times.length * 0.95) - 1]
   report.max = times.at(-1)
-  console.log(report.platform, report.viewport, report.escape, { p95: report.p95, max: report.max })
+  report.maxSettled = Math.max(...report.samples.map(s => s.settled))
+  console.log(report.platform, report.viewport, report.escape, { p95: report.p95, max: report.max, maxSettled: report.maxSettled })
   if (!values.reference) assert(report.max < 1000, '有点击等待超过 1 秒')
 } finally {
   const child = app?.process()

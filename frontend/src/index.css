@@ -2,7 +2,7 @@
    Stocker 玻璃拟态双主题（Grok/GPT 风格）
    - 浅色：DeepSeek 蓝 #4d6bfe；深色：紫色 #a78bfa
    - 磨砂玻璃：高斯模糊 + 半透明填充 + 细高光描边 + 柔和外阴影
-   - 氛围光效：背景固定模糊光斑 + 缓慢漂移
+   - 氛围光效：柔边光斑，高像素密度或减少动态效果时静止
    - 杂色纹理：SVG feTurbulence 噪点覆盖层
    ============================================================ */
 
@@ -151,7 +151,7 @@ body::after {
 }
 
 /* 常驻面板下只有柔光背景，保留半透明填充、边缘高光和阴影。
-   盖住正文的弹窗、抽屉和登录面板仍使用实时磨砂。 */
+   登录面板保留磨砂。弹窗、抽屉的底色不透明，避免开合时逐帧模糊被遮住的内容。 */
 .ant-card {
   background: var(--glass-bg) !important;
   border: 1px solid var(--glass-border) !important;
@@ -161,7 +161,7 @@ body::after {
   border-color: var(--glass-outline) !important;
 }
 
-/* 侧边栏：整面磨砂玻璃 */
+/* 侧边栏：半透明玻璃 */
 .ant-layout-sider {
   background: var(--glass-bg) !important;
   border-right: 1px solid var(--glass-border);
@@ -197,13 +197,6 @@ body::after {
 }
 .ant-pagination {
   background: transparent;
-}
-
-/* 抽屉/弹层玻璃化（保持可读性，透明度更高） */
-.ant-drawer-content,
-.ant-modal-content {
-  backdrop-filter: blur(28px) saturate(160%);
-  -webkit-backdrop-filter: blur(28px) saturate(160%);
 }
 
 /* 滚动条 */
