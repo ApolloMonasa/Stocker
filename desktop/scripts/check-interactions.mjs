@@ -27,19 +27,30 @@ const report = { samples: [], escape: {} }
 let app
 try {
   await fs.writeFile(path.join(profile, '.first-run-done'), 'test')
+  // 用临时配置覆盖「验证并替换」，随后在界面里移除占位值，再验收首次配置。
+  const tokenFile = path.join(profile, 'data/providers/tushare.token')
+  const placeholder = 'stocker-test-placeholder'
+  await fs.mkdir(path.dirname(tokenFile), { recursive: true })
+  await fs.writeFile(tokenFile, placeholder, { mode: 0o600, flag: 'wx' })
   const args = ['--user-data-dir=' + profile, '--force-device-scale-factor=2']
   if (process.platform === 'linux' && process.env.STOCKER_SMOKE_HEADLESS) {
     args.push('--ozone-platform=headless', '--disable-gpu', '--no-sandbox')
   }
   const env = { ...process.env }
   delete env.TUSHARE_TOKEN
+  // 测试可能跨过整点或收盘时间，避免触发外部行情请求。
+  for (const key of ['DAILY_SYNC_CRON', 'BASICS_SYNC_CRON', 'FINANCIAL_SYNC_CRON']) env[key] = '0 0 31 2 *'
   app = await electron.launch({ executablePath: path.resolve(values.app), args, env })
+  const userData = await app.evaluate(({ app }) => app.getPath('userData'))
+  assert.equal(await fs.realpath(userData), await fs.realpath(profile), '只能操作临时测试目录')
   const page = await app.firstWindow()
   page.setDefaultTimeout(30_000)
   const button = name => page.getByRole('button', { name })
   const dialog = page.getByRole('dialog')
   const field = page.locator('#tushare-token')
   const open = button('配置 Tushare')
+  const manage = button('管理 Tushare')
+  const confirm = page.locator('.ant-popconfirm')
   const close = dialog.getByRole('button', { name: /关\s*闭/ }).last()
 
   await page.getByRole('tab', { name: /注\s*册/ }).click()
@@ -47,7 +58,7 @@ try {
   await page.locator('#password').fill(randomBytes(16).toString('hex'))
   await button('注册并登录').click()
   await page.getByRole('menuitem', { name: /运行状态/ }).click()
-  await open.waitFor()
+  await manage.waitFor()
   report.platform = await app.evaluate(({ app, BrowserWindow }) => {
     const win = BrowserWindow.getAllWindows()[0]
     win.setContentSize(1280, 840)
@@ -57,10 +68,16 @@ try {
   })
 
   // 等弹窗打开动画结束再提交，避免动画完成后的自动聚焦掩盖校验失焦。
-  for (const how of ['click', 'Enter']) {
-    await open.click()
+  for (const how of ['replace', 'click', 'Enter']) {
+    const opener = how === 'replace' ? manage : open
+    await opener.click()
     await field.pressSequentially('TUSHARE_TOKEN=invalid-example', { delay: 30 })
-    if (how === 'click') await button('验证并保存').click()
+    if (how === 'replace') {
+      await dialog.getByRole('button', { name: '验证并替换' }).click()
+      await confirm.getByRole('button', { name: '验证并替换' }).click()
+      // 确认气泡消失前按 Esc 仍可能成功，必须等它真正退出。
+      await confirm.waitFor({ state: 'hidden' })
+    } else if (how === 'click') await button('验证并保存').click()
     else await field.press('Enter')
     const error = page.getByText(/请只粘贴完整的 Token/)
     await error.waitFor()
@@ -72,11 +89,16 @@ try {
       await close.click()
       await dialog.waitFor({ state: 'hidden' })
     }
-    await open.click()
+    await opener.click()
     await field.waitFor()
     assert.equal(await field.inputValue(), '', '重开弹窗应清空输入')
     assert.equal(await error.count(), 0, '重开弹窗不应保留错误')
-    await close.click()
+    if (how === 'replace') {
+      assert.equal(await fs.readFile(tokenFile, 'utf8'), placeholder, '验证失败应保留原配置')
+      await dialog.getByRole('button', { name: '移除 Token' }).click()
+      await confirm.getByRole('button', { name: /移\s*除/ }).click()
+      await open.waitFor()
+    } else await close.click()
     await dialog.waitFor({ state: 'hidden' })
   }
 

@@ -25,12 +25,14 @@ export default function TushareSettings({ source, basics, locked, refresh }: {
   const managed = source === 'environment'
   const desktop = location.protocol === 'app:'
   const trusted = desktop || window.isSecureContext
-  // 提交时禁用的控件会失焦。恢复交互后让 Esc 和 Tab 仍由当前弹窗处理。
+  // 禁用提交控件或关闭替换确认框都会丢失焦点。让 Esc 和 Tab 回到弹窗，
+  // 用户已在弹窗内选择其他控件时则保留其焦点。
   useLayoutEffect(() => {
-    if (!open || pending || (!error && !verified) || document.activeElement !== document.body) return
+    if (!open || pending || (!error && !verified)) return
     const input = tokenInput.current?.input
     const target = error && input && !input.disabled ? input : closeButton.current
-    target?.focus({ preventScroll: true })
+    if (!target || target.closest('[role="dialog"]')?.contains(document.activeElement)) return
+    target.focus({ preventScroll: true })
   }, [open, pending, error, verified])
 
   const switchDialog = (show: boolean) => {

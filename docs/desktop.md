@@ -225,7 +225,8 @@ Linux 无显示环境加 `STOCKER_SMOKE_HEADLESS=1`。
 
 **桌面交互验收**使用 Playwright 驱动已打包的程序。先在 `desktop/` 执行 `npm ci`，再运行
 `node scripts/check-interactions.mjs --app release/linux-unpacked/Stocker --rounds 21 --gap 15 --output /tmp/stocker-ui.json`。
-脚本在临时目录注册账号，分别用鼠标和回车提交格式错误的示例，检查直接按 Esc 能关闭弹窗、重新打开时输入和报错都已清空。无需真实 Token。
+脚本在临时目录注册账号，先用占位配置测试「验证并替换」。确认框完全消失后按 Esc 应能关闭弹窗，原配置保持不变。
+再移除占位配置，分别用鼠标和回车提交格式错误的示例，检查直接按 Esc 能关闭弹窗、重新打开时输入和报错都已清空。无需真实 Token。
 随后每轮切换主题、打开和关闭弹窗，轮间等待 15 秒，中途隐藏并恢复窗口。候选包每次点击的反馈均须小于 1 秒。
 报告中 `paint` 为 Chromium Event Timing 记录的点击到下一次绘制的毫秒数，未上报时用界面状态改变后两帧的耗时 `settled` 估计。
 这些操作验证本地界面响应，不包含联网下载或回测计算时间。
