@@ -9,6 +9,11 @@ name: desktop
 
 on:
   workflow_dispatch:
+    inputs:
+      mac_reference:
+        description: '验证 Token 弹窗与桌面点击响应（填对照版本，如 v1.3.0，留空跳过长测）'
+        required: false
+        type: string
   push:
     tags: ['v*']
   pull_request:
@@ -194,7 +199,37 @@ jobs:
           codesign -dv --verbose=2 "$app" 2> "$STOCKER_SMOKE_EVIDENCE_DIR/codesign.txt"
           node scripts/smoke.mjs --app "$app/Contents/MacOS/Stocker"
           echo "$GITHUB_SHA" > "$STOCKER_SMOKE_EVIDENCE_DIR/revision.txt"
+      - name: 准备同架构的正式版对照包
+        if: github.event_name == 'workflow_dispatch' && inputs.mac_reference != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REFERENCE: ${{ inputs.mac_reference }}
+          MAC_ARCH: ${{ matrix.arch }}
+        run: |
+          [[ "$REFERENCE" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          dmg="Stocker-${REFERENCE#v}-$MAC_ARCH-mac.dmg"
+          mkdir -p "$RUNNER_TEMP/reference"
+          gh release download "$REFERENCE" --repo "$GITHUB_REPOSITORY" -p "$dmg" -p SHA256SUMS -D "$RUNNER_TEMP/reference"
+          cd "$RUNNER_TEMP/reference"
+          shasum -a 256 "$dmg" | grep -Fxf SHA256SUMS
+          mount=$(mktemp -d "$RUNNER_TEMP/stocker-reference.XXXXXX")
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$dmg"
+          trap 'hdiutil detach "$mount"' EXIT
+          ditto "$mount/Stocker.app" Stocker.app
+          codesign --verify --deep --strict Stocker.app
+      - name: 验证 Token 弹窗与桌面点击响应
+        if: github.event_name == 'workflow_dispatch' && inputs.mac_reference != ''
+        working-directory: desktop
+        timeout-minutes: 25
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          evidence="$RUNNER_TEMP/stocker-evidence"
+          node scripts/check-interactions.mjs --app "$RUNNER_TEMP/reference/Stocker.app/Contents/MacOS/Stocker" \
+            --reference --rounds 21 --gap 15 --output "$evidence/reference.json"
+          node scripts/check-interactions.mjs --app "$RUNNER_TEMP/Stocker.app/Contents/MacOS/Stocker" \
+            --rounds 21 --gap 15 --output "$evidence/candidate.json"
       - uses: actions/upload-artifact@v7
+        if: always()
         with:
           name: acceptance-mac-${{ matrix.arch }}
           path: ${{ runner.temp }}/stocker-evidence/

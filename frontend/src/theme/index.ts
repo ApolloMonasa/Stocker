@@ -6,7 +6,7 @@ import type { ThemeMode } from './ThemeContext'
  * 玻璃拟态双主题（Grok/GPT 风格）：
  * - 浅色：DeepSeek 蓝 #4d6bfe 主色，冷白底 + 淡蓝氛围光
  * - 深色：紫色 #a78bfa 主色，近黑底 + 紫/蓝氛围光
- * 卡片/侧栏的磨砂玻璃质感由 index.css 的 CSS 变量 + backdrop-filter 实现，
+ * 卡片和侧栏的玻璃质感由 index.css 的柔光背景和半透明面板实现，
  * AntD token 只负责基础色板与组件行为色。
  */
 export function getAntdTheme(mode: ThemeMode): ThemeConfig {

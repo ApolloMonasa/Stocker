@@ -71,21 +71,26 @@ body {
   transition: background 0.35s ease, color 0.35s ease;
 }
 
-/* ---------- 氛围光效（背景固定光斑，缓慢漂移） ---------- */
+/* ---------- 氛围光效 ---------- */
 .ambient-glow {
   position: fixed;
-  border-radius: 50%;
-  filter: blur(96px);
   pointer-events: none;
   z-index: 0;
-  transition: background 0.4s ease;
+}
+/* 让色斑本身带柔边，避免每帧先模糊背景，再逐块模糊上面的面板。
+   原圆周内外各 192px 过渡，保持中心、光晕范围和主题色不变。 */
+.ambient-glow::before {
+  content: '';
+  position: absolute;
+  inset: -192px;
+  background: radial-gradient(closest-side, var(--glow) calc(100% - 384px), transparent);
 }
 .glow-1 {
   width: 560px;
   height: 560px;
   top: -140px;
   right: -100px;
-  background: var(--glow-1);
+  --glow: var(--glow-1);
   animation: glow-drift-a 52s ease-in-out infinite alternate;
 }
 .glow-2 {
@@ -93,7 +98,7 @@ body {
   height: 680px;
   bottom: -220px;
   left: -180px;
-  background: var(--glow-2);
+  --glow: var(--glow-2);
   animation: glow-drift-b 64s ease-in-out infinite alternate;
 }
 .glow-3 {
@@ -101,7 +106,7 @@ body {
   height: 420px;
   top: 38%;
   left: 52%;
-  background: var(--glow-3);
+  --glow: var(--glow-3);
   animation: glow-drift-a 58s ease-in-out infinite alternate-reverse;
 }
 @keyframes glow-drift-a {
@@ -113,7 +118,8 @@ body {
   to { transform: translate(-40px, 30px) scale(1.06); }
 }
 
-@media (prefers-reduced-motion: reduce) {
+/* 高像素密度下静止显示，避免窗口闲置时仍持续合成整屏。 */
+@media (min-resolution: 1.5dppx), (prefers-reduced-motion: reduce) {
   .ambient-glow { animation: none; }
 }
 
@@ -144,11 +150,10 @@ body::after {
   box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-highlight);
 }
 
-/* ---------- AntD 组件玻璃化 ---------- */
+/* 常驻面板下只有柔光背景，保留半透明填充、边缘高光和阴影。
+   盖住正文的弹窗、抽屉和登录面板仍使用实时磨砂。 */
 .ant-card {
   background: var(--glass-bg) !important;
-  backdrop-filter: blur(var(--glass-blur)) saturate(150%);
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(150%);
   border: 1px solid var(--glass-border) !important;
   box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-highlight);
 }
@@ -159,8 +164,6 @@ body::after {
 /* 侧边栏：整面磨砂玻璃 */
 .ant-layout-sider {
   background: var(--glass-bg) !important;
-  backdrop-filter: blur(24px) saturate(160%);
-  -webkit-backdrop-filter: blur(24px) saturate(160%);
   border-right: 1px solid var(--glass-border);
   box-shadow: inset -1px 0 0 var(--glass-highlight);
 }
@@ -170,9 +173,8 @@ body::after {
 
 /* 顶栏：细玻璃条 */
 .glass-header {
+  position: relative;
   background: var(--glass-bg);
-  backdrop-filter: blur(18px) saturate(150%);
-  -webkit-backdrop-filter: blur(18px) saturate(150%);
   border-bottom: 1px solid var(--glass-border);
   box-shadow: inset 0 1px 0 var(--glass-highlight);
 }

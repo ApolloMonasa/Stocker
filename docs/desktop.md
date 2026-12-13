@@ -41,6 +41,7 @@ desktop/
     after-pack.cjs      electron-builder 钩子：校验后端资源；macOS 无证书时做 ad-hoc 签名
     verify-mac.mjs      macOS 产物的静态校验（非 Mac 主机上打包时用）
     smoke.mjs           冒烟测试：真实拉起应用走完启动流程并断言退出后无残留
+    check-interactions.mjs   验证 Token 弹窗、切换主题与从后台恢复后的点击响应
   resources/            （构建期生成，不入库）<platform>-<arch>/{bin,pg}、web/、build-info.json
   release/              （构建期生成，不入库）安装包与 SHA256SUMS
 ```
@@ -222,6 +223,13 @@ node scripts/smoke.mjs --app release/linux-unpacked/Stocker   # 打包后的可�
 应用侧的实现是 `--smoke-report=<文件>`（配合 `--user-data-dir=<目录>`），导出 JSON 报告与截图后以 0 / 1 退出。
 Linux 无显示环境加 `STOCKER_SMOKE_HEADLESS=1`。
 
+**桌面交互验收**使用 Playwright 驱动已打包的程序。先在 `desktop/` 执行 `npm ci`，再运行
+`node scripts/check-interactions.mjs --app release/linux-unpacked/Stocker --rounds 21 --gap 15 --output /tmp/stocker-ui.json`。
+脚本在临时目录注册账号，分别用鼠标和回车提交格式错误的示例，检查直接按 Esc 能关闭弹窗、重新打开时输入和报错都已清空。无需真实 Token。
+随后每轮切换主题、打开和关闭弹窗，轮间等待 15 秒，中途隐藏并恢复窗口。候选包每次点击的反馈均须小于 1 秒。
+报告中 `paint` 为 Chromium Event Timing 记录的点击到下一次绘制的毫秒数，未上报时用界面状态改变后两帧的耗时 `settled` 估计。
+这些操作验证本地界面响应，不包含联网下载或回测计算时间。
+
 冒烟测试只覆盖启动后的两三秒（它自己就在那时退出），不能代替"应用长时间运行"的验证。2026-12-08 在无显示模式下
 不带冒烟参数启动发布版时发现：页面加载后主进程会弹"首次运行引导"的原生对话框，没有显示服务时 Chromium 直接中止主进程
 （SIGTRAP），数据库和三个服务原样留在后台；冒烟测试因为跳过了对话框、又赶在崩溃之前退出，一直没撞上。真实显示环境
@@ -250,7 +258,10 @@ v1.1.0 交付时的验证范围（如实说明；v1.1.0 新增社区选股 / ETF
 ## CI
 
 `.github/workflows/desktop.yml` 在三个平台的原生环境里构建（Windows runner 出安装包不需要 wine）、对打包后的
-可执行文件跑冒烟测试并上传产物。Windows x64 从 NSIS 安装目录启动，macOS arm64 从 DMG 复制出的应用启动，Linux x64 从打包目录启动。
+可执行文件跑冒烟测试并上传产物。Windows x64 从 NSIS 安装目录启动，macOS arm64 和 x64 分别从对应 DMG 复制出的应用启动，Linux x64 从打包目录启动。
+手动运行 `desktop.yml` 时可给 `mac_reference` 填入带有 Tushare 配置界面的正式版标签（如 `v1.3.0`）。
+两台 Mac 会在各自的同一台机器上先后验收对照版和候选版，每版运行 21 轮。下载 `acceptance-mac-<架构>` 中的
+`reference.json` 和 `candidate.json` 对比按键结果、各轮耗时和最慢一次点击。留空时跳过这组长测。
 推送 `v*` 标签时创建 GitHub Release 并附上全部安装包与 `SHA256SUMS`。
 签名与公证通过仓库 Secrets 提供（见上文"签名与公证"），不提供时产物不带签名。
 

@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { Alert, App, Button, Input, Modal, Popconfirm, Space, Tag, Typography } from 'antd'
+import { useLayoutEffect, useRef, useState } from 'react'
+import { Alert, App, Button, Input, type InputRef, Modal, Popconfirm, Space, Tag, Typography } from 'antd'
 import { CheckCircleOutlined, ExportOutlined, KeyOutlined } from '@ant-design/icons'
 import { useSearchParams } from 'react-router-dom'
 import { actionError, configureTushare, type TokenAction, type TokenSource } from '../api/setup'
@@ -19,10 +19,20 @@ export default function TushareSettings({ source, basics, locked, refresh }: {
   const [error, setError] = useState('')
   const [verified, setVerified] = useState('')
   const [pending, setPending] = useState<TokenAction>()
+  const tokenInput = useRef<InputRef>(null)
+  const closeButton = useRef<HTMLButtonElement>(null)
   const open = params.get('setup') === 'tushare'
   const managed = source === 'environment'
   const desktop = location.protocol === 'app:'
   const trusted = desktop || window.isSecureContext
+  // 提交时禁用的控件会失焦。恢复交互后让 Esc 和 Tab 仍由当前弹窗处理。
+  useLayoutEffect(() => {
+    if (!open || pending || (!error && !verified) || document.activeElement !== document.body) return
+    const input = tokenInput.current?.input
+    const target = error && input && !input.disabled ? input : closeButton.current
+    target?.focus({ preventScroll: true })
+  }, [open, pending, error, verified])
+
   const switchDialog = (show: boolean) => {
     setToken('')
     setError('')
@@ -97,7 +107,7 @@ export default function TushareSettings({ source, basics, locked, refresh }: {
               </Popconfirm>
             )}
             <Space wrap>
-              <Button disabled={!!pending} onClick={() => switchDialog(false)}>关闭</Button>
+              <Button ref={closeButton} disabled={!!pending} onClick={() => switchDialog(false)}>关闭</Button>
               {source !== 'none' && <Button disabled={!!pending} loading={pending === 'check'} onClick={() => apply('check')}>验证当前配置</Button>}
               {!managed && (source === 'local' ? (
                 <Popconfirm
@@ -128,7 +138,7 @@ export default function TushareSettings({ source, basics, locked, refresh }: {
           ) : (
             <div>
               <label htmlFor="tushare-token"><strong>{source === 'local' ? '新的 Token' : 'Tushare Token'}</strong></label>
-              <Input.Password id="tushare-token" autoComplete="off" spellCheck={false} disabled={locked || !!pending} value={token}
+              <Input.Password ref={tokenInput} id="tushare-token" autoComplete="off" spellCheck={false} disabled={locked || !!pending} value={token}
                 placeholder="仅粘贴 Token，不含 TUSHARE_TOKEN="
                 onChange={(e) => { setToken(e.target.value); setError(''); setVerified('') }}
                 onPressEnter={() => { if (source === 'none' && !cannotSave) void apply('save') }}
