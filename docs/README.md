@@ -6,6 +6,7 @@
 
 | 文档 | 内容 | 什么时候看 |
 |---|---|---|
+| [getting-started.md](getting-started.md) | 首次登录、一键初始化、获取和配置 Tushare Token、失败后继续 | 第一次使用、缺少行情或每日指标 |
 | [data-conventions.md](data-conventions.md) | 数据口径约定：复权因子、财务公告日对齐、撮合与推荐口径、交易日历、数据源与限频、股票池、社区策略规则与长样本实测结论 | 改任何涉及价格、财报、撮合、调仓调度的逻辑之前 |
 | [deploy.md](deploy.md) | 云部署：构建镜像、冷启动回填、日常运维、反向代理、会话与服务凭据 | 部署或升级服务器 |
 | [desktop.md](desktop.md) | 桌面版（Electron）：目录、构建、运行时行为、打包防呆、CI | 改 `desktop/` 或出安装包 |

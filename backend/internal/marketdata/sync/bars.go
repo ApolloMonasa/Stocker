@@ -3,6 +3,7 @@ package sync
 import (
 	"context"
 	"fmt"
+	"maps"
 	"time"
 
 	"gorm.io/gorm/clause"
@@ -13,7 +14,7 @@ import (
 
 // backfillBeg 冷启动回填的起始日期。
 func (r *Runner) backfillBeg() string {
-	return time.Now().AddDate(-r.Cfg.HistoryYears, 0, 0).Format("2006-01-02")
+	return r.now().AddDate(-r.Cfg.HistoryYears, 0, 0).Format(time.DateOnly)
 }
 
 // DailyBarsBackfill 冷启动全量回填：分批、断点续抓（已有数据的股票跳过）。
@@ -62,7 +63,7 @@ func (r *Runner) DailyBarsBackfill(codes []string) Task {
 				consecutiveFails = 0
 				rawDone = append(rawDone, s)
 			}
-			if (i+1)%r.Cfg.SyncBatchSize == 0 {
+			if (i+1)%max(1, r.Cfg.SyncBatchSize) == 0 {
 				r.Log.Info("backfill raw progress",
 					"done", done, "failed", failed, "total", len(stocks),
 					"rows", totalRows, "elapsed", time.Since(start).Round(time.Second))
@@ -90,7 +91,7 @@ func (r *Runner) DailyBarsBackfill(codes []string) Task {
 				factorRows += n
 				factorFails = 0
 			}
-			if (i+1)%r.Cfg.SyncBatchSize == 0 {
+			if (i+1)%max(1, r.Cfg.SyncBatchSize) == 0 {
 				r.Log.Info("backfill factor progress",
 					"done", factorDone, "failed", factorFailed, "total", len(rawDone), "rows", factorRows)
 			}
@@ -107,25 +108,27 @@ func (r *Runner) DailyBarsBackfill(codes []string) Task {
 // 覆盖漏抓补数——每次从最后交易日重拉，窗口内的缺口自动补齐。
 func (r *Runner) DailyBarsIncremental(codes []string) Task {
 	return r.task(taskKey{kind: "daily_bars_incremental", codes: codeScope(codes)}, func(ctx context.Context) (any, error) {
-		// 配置了 Tushare 且未限定股票范围时，优先走按日全市场：每天约 2 次请求，
-		// 且复权因子按昨收链式重算（不受多源后复权基准不一致的影响）。失败再回退逐股增量。
-		if _, ok := r.Src.(adapter.DailyByDateSource); ok && len(codes) == 0 {
-			if err := r.DailyByDate("", "").Run(ctx); err == nil {
-				return map[string]any{"stocks": 0, "done": 0, "failed": 0, "rows": 0, "via": "bars_by_date"}, nil
-			} else {
-				r.Log.Warn("bars by date failed, fallback to per-stock incremental", "error", err)
-			}
-		}
 		stocks, err := r.loadStocks(ctx, codes)
 		if err != nil {
 			return nil, err
+		}
+		// 配置了 Tushare 且未限定股票范围时，优先走按日全市场：每天约 2 次请求，
+		// 且复权因子按昨收链式重算（不受多源后复权基准不一致的影响）。失败再回退逐股增量。
+		if _, ok := r.Src.(adapter.DailyByDateSource); ok && len(codes) == 0 {
+			if child, _, err := r.DailyByDate("", "").runIf(ctx, nil); err == nil {
+				detail := maps.Clone(child.detail.(map[string]any))
+				detail["via"] = "bars_by_date"
+				return detail, nil
+			} else {
+				r.Log.Warn("bars by date failed, fallback to per-stock incremental", "error", err)
+			}
 		}
 		lastDates, err := r.lastBarDates(ctx)
 		if err != nil {
 			return nil, err
 		}
 
-		done, failed, upserted, consecutiveFails := 0, 0, 0, 0
+		done, failed, upserted, consecutiveFails, factorFailed := 0, 0, 0, 0, 0
 		start := time.Now()
 		for i, s := range stocks {
 			if ctx.Err() != nil {
@@ -150,19 +153,24 @@ func (r *Runner) DailyBarsIncremental(codes []string) Task {
 			consecutiveFails = 0
 			if n > 0 {
 				if fn, ferr := r.refreshFactors(ctx, s, beg, ""); ferr != nil {
+					factorFailed++
 					r.Log.Warn("incremental factor failed", "code", s.Code, "error", ferr)
 				} else {
 					upserted += fn
 				}
 			}
-			if (i+1)%r.Cfg.SyncBatchSize == 0 {
+			if (i+1)%max(1, r.Cfg.SyncBatchSize) == 0 || i == 0 {
+				r.progress(ctx, i+1, len(stocks), "只股票")
 				r.Log.Info("incremental progress",
 					"done", done, "failed", failed, "total", len(stocks),
 					"rows", upserted, "elapsed", time.Since(start).Round(time.Second))
 			}
 		}
+		if done == 0 || (upserted == 0 && len(lastDates) == 0) {
+			return nil, fmt.Errorf("没有获取到可用的股票行情，请检查数据源后重试")
+		}
 		return map[string]any{
-			"stocks": len(stocks), "done": done, "failed": failed,
+			"stocks": len(stocks), "done": done, "failed": failed, "factor_failed": factorFailed,
 			"rows": upserted, "elapsed_sec": time.Since(start).Seconds(),
 		}, nil
 	})
@@ -276,6 +284,9 @@ func (r *Runner) loadStocks(ctx context.Context, codes []string) ([]database.Sto
 	}
 	var stocks []database.Stock
 	err := q.Order("code").Find(&stocks).Error
+	if err == nil && len(stocks) == 0 {
+		return nil, fmt.Errorf("找不到可用股票，请先同步股票列表并检查股票代码")
+	}
 	return stocks, err
 }
 

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"log"
+	"net"
 	"net/http"
 	"os/signal"
 	"syscall"
@@ -51,6 +52,13 @@ func main() {
 	if err := database.Migrate(ctx, logg, db); err != nil {
 		log.Fatalf("run migrations: %v", err)
 	}
+	listener, err := net.Listen("tcp", cfg.HTTPAddr)
+	if err != nil {
+		log.Fatalf("listen: %v", err)
+	}
+	if err := gateway.RecoverInitialization(db); err != nil {
+		log.Fatalf("恢复初始化进度失败: %v", err)
+	}
 
 	srv := &http.Server{
 		Addr:    cfg.HTTPAddr,
@@ -60,7 +68,7 @@ func main() {
 	go func() {
 		logg.Info("gateway listening", "addr", cfg.HTTPAddr,
 			"market_data", cfg.MarketDataAddr, "strategy", cfg.StrategyAddr)
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		if err := srv.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logg.Error("http server error", "error", err)
 			stop()
 		}

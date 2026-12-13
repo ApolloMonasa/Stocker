@@ -4,8 +4,28 @@ import (
 	"testing"
 	"time"
 
+	"github.com/joho/godotenv"
 	"github.com/robfig/cron/v3"
 )
+
+func TestEmptyTemplateValues(t *testing.T) {
+	sample, err := godotenv.Read("../../../.env.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"TUSHARE_TOKEN", "CORS_ORIGINS", "GATEWAY_STATIC_DIR"} {
+		if sample[k] != "" {
+			t.Errorf("模板中的 %s 应为空", k)
+		}
+		t.Setenv(k, "# 旧版模板的行尾说明")
+	}
+	if LoadStrategy().BasicsEnabled || LoadMarketData().TushareToken != "" {
+		t.Error("把旧版模板的注释误当成了 Tushare 凭证")
+	}
+	if g := LoadGateway(); g.StaticDir != "" || len(g.CORSOrigins) != 0 {
+		t.Error("旧模板应保持网关默认配置")
+	}
+}
 
 // cron 表达式必须是 5 字段（分 时 日 月 周）：robfig/cron 的默认解析器不认"秒 分 时 日 月 周"的 6 字段写法，
 // 解析失败时整个定时任务都挂不上。项目里 "0 17 * * 1-5" 开头的 0 是分钟（17:00 整），不是秒。

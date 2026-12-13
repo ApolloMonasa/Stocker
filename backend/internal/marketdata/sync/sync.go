@@ -26,8 +26,10 @@ type Runner struct {
 	Cfg config.MarketData
 	Log *slog.Logger
 
-	mu     sync.Mutex
-	active map[taskKey]*activeRun
+	mu          sync.Mutex
+	active      map[taskKey]*activeRun
+	configureMu sync.Mutex // 验证期间仍允许查询和触发同步，切换数据源时再持有 mu
+	localToken  string
 
 	nowFn func() time.Time // 可注入的时钟（测试用），空 = time.Now
 }
@@ -97,10 +99,21 @@ func (r *Runner) StockList(full bool) Task {
 	return r.task(taskKey{kind: "stock_list", full: full}, func(ctx context.Context) (any, error) {
 		list, err := r.Src.ListStocks(ctx)
 		if err != nil {
-			return nil, err
+			if _, enabled := r.Src.(adapter.DailyByDateSource); enabled {
+				return nil, fmt.Errorf("请检查股票列表接口权限和网络连接。%w", err)
+			}
+			return nil, fmt.Errorf("%w。也可以在「运行状态」配置有股票列表权限的 Tushare 账号", err)
+		}
+		if len(list) == 0 {
+			return nil, fmt.Errorf("数据源返回空的股票列表，已保留原名单，请稍后重试")
 		}
 		rows := make([]database.Stock, 0, len(list))
+		current := make(map[string]bool, len(list))
 		for _, s := range list {
+			if len(s.Code) != 6 || current[s.Code] {
+				return nil, fmt.Errorf("股票列表包含无效或重复代码，已保留原名单，请稍后重试")
+			}
+			current[s.Code] = true
 			rows = append(rows, database.Stock{
 				Code:     s.Code,
 				Name:     s.Name,
@@ -110,37 +123,49 @@ func (r *Runner) StockList(full bool) Task {
 				IsST:     strings.Contains(s.Name, "ST"),
 			})
 		}
-		if err := r.DB.Clauses(clause.OnConflict{
-			Columns:   []clause.Column{{Name: "code"}},
-			DoUpdates: clause.AssignmentColumns([]string{"name", "exchange", "industry", "list_date", "is_st", "updated_at"}),
-		}).CreateInBatches(rows, 500).Error; err != nil {
-			return nil, err
-		}
-
 		delisted := 0
-		if full {
-			current := make(map[string]bool, len(rows))
-			for _, s := range rows {
-				current[s.Code] = true
-			}
-			var known []string
-			if err := r.DB.Model(&database.Stock{}).Where("delisted = false").Pluck("code", &known).Error; err != nil {
-				return nil, err
-			}
-			var gone []string
-			for _, c := range known {
-				if !current[c] {
-					gone = append(gone, c)
-				}
-			}
-			if len(gone) > 0 {
-				if err := r.DB.Model(&database.Stock{}).Where("code IN ?", gone).
-					Update("delisted", true).Error; err != nil {
-					return nil, err
-				}
-				delisted = len(gone)
-			}
+		supplemental := list[0].Supplemental
+		updates := clause.AssignmentColumns([]string{"name", "exchange", "list_date", "is_st", "delisted", "updated_at"})
+		if supplemental {
+			// 数据中心与行情列表的行业粒度不同。既有股票保留原分类，避免一次容灾同步改变分组。
+			updates = append(updates, clause.Assignment{Column: clause.Column{Name: "industry"},
+				Value: gorm.Expr("CASE WHEN stocks.industry IN ('','-') THEN excluded.industry ELSE stocks.industry END")})
+		} else {
+			updates = append(updates, clause.AssignmentColumns([]string{"industry"})...)
 		}
-		return map[string]any{"stocks": len(rows), "delisted": delisted}, nil
+		err = r.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			if err := tx.Clauses(clause.OnConflict{
+				Columns:   []clause.Column{{Name: "code"}},
+				DoUpdates: updates,
+			}).CreateInBatches(rows, 500).Error; err != nil {
+				return err
+			}
+
+			if full && !supplemental {
+				var known []string
+				if err := tx.Model(&database.Stock{}).Where("delisted = false").Pluck("code", &known).Error; err != nil {
+					return err
+				}
+				var gone []string
+				for _, c := range known {
+					if !current[c] {
+						gone = append(gone, c)
+					}
+				}
+				if len(gone) > 0 {
+					if err := tx.Model(&database.Stock{}).Where("code IN ?", gone).
+						Update("delisted", true).Error; err != nil {
+						return err
+					}
+					delisted = len(gone)
+				}
+			}
+			return nil
+		})
+		detail := map[string]any{"stocks": len(rows), "delisted": delisted}
+		if supplemental {
+			detail["message"] = "已使用东方财富数据中心备用名单，保留原有行业分类，未根据缺席记录判定退市"
+		}
+		return detail, err
 	})
 }

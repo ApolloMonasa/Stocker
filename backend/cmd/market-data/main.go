@@ -61,11 +61,9 @@ func main() {
 		log.Fatalf("migrate: %v", err)
 	}
 
-	runner := &sync.Runner{
-		DB:  db,
-		Src: adapter.NewSource(logg, cfg.RateLimitRPS, cfg.BarsSource, cfg.TushareToken, cfg.TushareQPS),
-		Cfg: cfg,
-		Log: logg,
+	runner := &sync.Runner{DB: db, Cfg: cfg, Log: logg}
+	if err := runner.LoadSource(); err != nil {
+		log.Fatalf("加载行情配置失败: %v", err)
 	}
 
 	if *syncKind != "" {
@@ -106,6 +104,9 @@ func main() {
 		log.Fatalf("load service identity: %v", err)
 	}
 	pb.RegisterMarketDataServiceServer(gs, marketdata.New(runner))
+	if err := runner.PrepareService(ctx); err != nil {
+		log.Fatalf("恢复行情服务状态失败: %v", err)
+	}
 
 	startDailyCron(ctx, logg, runner, cfg)
 
@@ -188,27 +189,26 @@ func startDailyCron(ctx context.Context, logg interface{ Info(string, ...any) },
 	// 每日指标（股息率 / 市值）：红利、小市值、高增长策略用。Tushare 对这个接口限 1 次/小时、5 次/天，
 	// 所以不是"每天同步一次"而是每半小时检查一次——先保证最新交易日的截面，再用富余的额度补一个历史决策日
 	// （周末也在补）。没配 Tushare token、没有该取的日期或额度不够时任务静默返回，不留运行记录。
-	if runner.BasicsAvailable() {
-		if _, err := c.AddFunc(cfg.BasicsSyncCron, func() {
-			if ctx.Err() != nil {
-				return
-			}
-			if err := runner.SyncBasicsDrip(ctx); err != nil {
-				logg.Info("basics sync failed", "error", err)
-			}
-		}); err != nil {
-			log.Printf("cron add basics failed: %v", err)
+	// 页面可随时启用/移除 Token，任务在执行时判断配置。
+	if _, err := c.AddFunc(cfg.BasicsSyncCron, func() {
+		if ctx.Err() != nil {
+			return
 		}
-		// 启动后也滴灌一次：桌面版只在应用开着时才有定时任务，刚打开就该把能取的取了
-		time.AfterFunc(2*time.Minute, func() {
-			if ctx.Err() != nil {
-				return
-			}
-			if err := runner.SyncBasicsDrip(ctx); err != nil {
-				logg.Info("basics sync failed", "error", err)
-			}
-		})
+		if err := runner.SyncBasicsDrip(ctx); err != nil {
+			logg.Info("basics sync failed", "error", err)
+		}
+	}); err != nil {
+		log.Printf("cron add basics failed: %v", err)
 	}
+	// 启动后也滴灌一次：桌面版只在应用开着时才有定时任务，刚打开就该把能取的取了
+	time.AfterFunc(2*time.Minute, func() {
+		if ctx.Err() != nil {
+			return
+		}
+		if err := runner.SyncBasicsDrip(ctx); err != nil {
+			logg.Info("basics sync failed", "error", err)
+		}
+	})
 	// 财务指标：数据过期了才刷新（上一次成功同步超过 FinancialSyncDays 天）。每天三次检查，一个季度最多真正抓一次；
 	// 财务没有别的定时任务，财报季过后不重新同步的话，估值 / 成长类策略就一直用着上一期的财报。
 	refreshFinancials := func() {

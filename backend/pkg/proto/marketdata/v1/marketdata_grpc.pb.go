@@ -20,6 +20,8 @@ const _ = grpc.SupportPackageIsVersion9
 
 const (
 	MarketDataService_HealthCheck_FullMethodName      = "/marketdata.v1.MarketDataService/HealthCheck"
+	MarketDataService_GetSetupStatus_FullMethodName   = "/marketdata.v1.MarketDataService/GetSetupStatus"
+	MarketDataService_ConfigureTushare_FullMethodName = "/marketdata.v1.MarketDataService/ConfigureTushare"
 	MarketDataService_SyncStockList_FullMethodName    = "/marketdata.v1.MarketDataService/SyncStockList"
 	MarketDataService_SyncDailyBars_FullMethodName    = "/marketdata.v1.MarketDataService/SyncDailyBars"
 	MarketDataService_SyncFinancials_FullMethodName   = "/marketdata.v1.MarketDataService/SyncFinancials"
@@ -44,6 +46,9 @@ const (
 // adjusted=true 时由服务端换算为前复权价返回。
 type MarketDataServiceClient interface {
 	HealthCheck(ctx context.Context, in *HealthCheckRequest, opts ...grpc.CallOption) (*HealthCheckResponse, error)
+	// 仅返回配置来源和实际入库情况。凭证只能提交，不能读回。
+	GetSetupStatus(ctx context.Context, in *GetSetupStatusRequest, opts ...grpc.CallOption) (*GetSetupStatusResponse, error)
+	ConfigureTushare(ctx context.Context, in *ConfigureTushareRequest, opts ...grpc.CallOption) (*ConfigureTushareResponse, error)
 	// ---- 触发类：异步执行，立即返回 run_id，进度经 GetSyncRuns 查询 ----
 	SyncStockList(ctx context.Context, in *SyncStockListRequest, opts ...grpc.CallOption) (*SyncTriggerResponse, error)
 	SyncDailyBars(ctx context.Context, in *SyncDailyBarsRequest, opts ...grpc.CallOption) (*SyncTriggerResponse, error)
@@ -76,6 +81,26 @@ func (c *marketDataServiceClient) HealthCheck(ctx context.Context, in *HealthChe
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(HealthCheckResponse)
 	err := c.cc.Invoke(ctx, MarketDataService_HealthCheck_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *marketDataServiceClient) GetSetupStatus(ctx context.Context, in *GetSetupStatusRequest, opts ...grpc.CallOption) (*GetSetupStatusResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetSetupStatusResponse)
+	err := c.cc.Invoke(ctx, MarketDataService_GetSetupStatus_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *marketDataServiceClient) ConfigureTushare(ctx context.Context, in *ConfigureTushareRequest, opts ...grpc.CallOption) (*ConfigureTushareResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ConfigureTushareResponse)
+	err := c.cc.Invoke(ctx, MarketDataService_ConfigureTushare_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -221,6 +246,9 @@ func (c *marketDataServiceClient) GetSyncRuns(ctx context.Context, in *GetSyncRu
 // adjusted=true 时由服务端换算为前复权价返回。
 type MarketDataServiceServer interface {
 	HealthCheck(context.Context, *HealthCheckRequest) (*HealthCheckResponse, error)
+	// 仅返回配置来源和实际入库情况。凭证只能提交，不能读回。
+	GetSetupStatus(context.Context, *GetSetupStatusRequest) (*GetSetupStatusResponse, error)
+	ConfigureTushare(context.Context, *ConfigureTushareRequest) (*ConfigureTushareResponse, error)
 	// ---- 触发类：异步执行，立即返回 run_id，进度经 GetSyncRuns 查询 ----
 	SyncStockList(context.Context, *SyncStockListRequest) (*SyncTriggerResponse, error)
 	SyncDailyBars(context.Context, *SyncDailyBarsRequest) (*SyncTriggerResponse, error)
@@ -251,6 +279,12 @@ type UnimplementedMarketDataServiceServer struct{}
 
 func (UnimplementedMarketDataServiceServer) HealthCheck(context.Context, *HealthCheckRequest) (*HealthCheckResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method HealthCheck not implemented")
+}
+func (UnimplementedMarketDataServiceServer) GetSetupStatus(context.Context, *GetSetupStatusRequest) (*GetSetupStatusResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetSetupStatus not implemented")
+}
+func (UnimplementedMarketDataServiceServer) ConfigureTushare(context.Context, *ConfigureTushareRequest) (*ConfigureTushareResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ConfigureTushare not implemented")
 }
 func (UnimplementedMarketDataServiceServer) SyncStockList(context.Context, *SyncStockListRequest) (*SyncTriggerResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SyncStockList not implemented")
@@ -326,6 +360,42 @@ func _MarketDataService_HealthCheck_Handler(srv interface{}, ctx context.Context
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(MarketDataServiceServer).HealthCheck(ctx, req.(*HealthCheckRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _MarketDataService_GetSetupStatus_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetSetupStatusRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MarketDataServiceServer).GetSetupStatus(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MarketDataService_GetSetupStatus_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MarketDataServiceServer).GetSetupStatus(ctx, req.(*GetSetupStatusRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _MarketDataService_ConfigureTushare_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ConfigureTushareRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MarketDataServiceServer).ConfigureTushare(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: MarketDataService_ConfigureTushare_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MarketDataServiceServer).ConfigureTushare(ctx, req.(*ConfigureTushareRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -574,6 +644,14 @@ var MarketDataService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "HealthCheck",
 			Handler:    _MarketDataService_HealthCheck_Handler,
+		},
+		{
+			MethodName: "GetSetupStatus",
+			Handler:    _MarketDataService_GetSetupStatus_Handler,
+		},
+		{
+			MethodName: "ConfigureTushare",
+			Handler:    _MarketDataService_ConfigureTushare_Handler,
 		},
 		{
 			MethodName: "SyncStockList",

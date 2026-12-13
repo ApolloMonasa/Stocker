@@ -467,17 +467,20 @@ func scoreStock(def *StockStrategyDef, sc *scoreCtx, topN int) []Candidate {
 }
 
 // basicsMissing 依赖每日指标的策略在数据缺失时的提示（没配 token 的情形；配了 token 的见 basicsMissingMsg）。
-var basicsMissing = "缺少每日指标数据（股息率 / 市值）：需要配置 TUSHARE_TOKEN，系统会自动同步" +
-	"（该接口限 1 次/小时、5 次/天，最新截面当天到），也可到「运行状态」页点「每日指标」"
+var basicsMissing = "缺少每日指标数据（股息率 / 市值）。需要配置 TUSHARE_TOKEN，请到「运行状态」设置 Tushare，确认账号有每日指标权限后点「每日指标」。"
 
 // basicsMissingMsg 同上，按有没有配置 token 区分：已经配了 token 还说"需要配置"，会让人以为配置没生效——
 // 这时候缺的是额度（接口限频，拒绝同样计数），不是 token。
 func (s *Server) basicsMissingMsg() string {
-	if !s.Cfg.BasicsEnabled {
+	enabled := s.Cfg.BasicsEnabled
+	if !enabled && s.DB != nil {
+		// 配置在行情服务内即时生效，策略只读取能力开关。
+		s.DB.Raw("SELECT enabled FROM market_source_status WHERE provider = 'tushare'").Scan(&enabled)
+	}
+	if !enabled {
 		return basicsMissing
 	}
-	return "缺少每日指标数据（股息率 / 市值）：库里还没有任何截面。系统会自动同步" +
-		"（Tushare 对该接口限 1 次/小时、5 次/天，最新截面当天到，历史决策日逐日补齐），可到「运行状态」页查看进度或点「每日指标」"
+	return "库里还没有任何截面。请到「运行状态」检查每日指标权限和剩余额度。服务运行期间会定时检查，优先获取最新数据。"
 }
 
 // basicsMissingForBacktest 回测区间里一个可用的截面都没有时的提示。库里已经有截面、只是不在回测区间的决策日上时，

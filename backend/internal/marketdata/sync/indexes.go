@@ -2,6 +2,7 @@ package sync
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"gorm.io/gorm/clause"
@@ -21,6 +22,9 @@ func (r *Runner) Indexes() Task {
 			rows, err := r.Src.IndexKlines(ctx, idx, "", "")
 			if err != nil {
 				return nil, err
+			}
+			if len(rows) == 0 {
+				return nil, fmt.Errorf("指数 %s 未返回行情，请稍后重试「指数与日历」", idx)
 			}
 			bars := make([]database.IndexBar, 0, len(rows))
 			for _, k := range rows {

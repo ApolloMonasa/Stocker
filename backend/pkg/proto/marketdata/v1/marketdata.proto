@@ -9,6 +9,9 @@ option go_package = "stocker/backend/pkg/proto/marketdata/v1;marketdatav1";
 // adjusted=true 时由服务端换算为前复权价返回。
 service MarketDataService {
   rpc HealthCheck(HealthCheckRequest) returns (HealthCheckResponse);
+  // 仅返回配置来源和实际入库情况。凭证只能提交，不能读回。
+  rpc GetSetupStatus(GetSetupStatusRequest) returns (GetSetupStatusResponse);
+  rpc ConfigureTushare(ConfigureTushareRequest) returns (ConfigureTushareResponse);
 
   // ---- 触发类：异步执行，立即返回 run_id，进度经 GetSyncRuns 查询 ----
   rpc SyncStockList(SyncStockListRequest) returns (SyncTriggerResponse);
@@ -35,6 +38,33 @@ message HealthCheckRequest {}
 
 message HealthCheckResponse {
   string status = 1;
+}
+
+message GetSetupStatusRequest {}
+
+message GetSetupStatusResponse {
+  string token_source = 1; // none / environment / local
+  int32 stocks = 2;
+  string index_date = 3; // 上证与沪深300均已覆盖
+  string calendar_date = 4;
+  string bars_date = 5;
+  int32 bars_stocks = 6;
+  int32 financial_stocks = 7;
+  int32 etfs = 8;
+  int32 etf_total = 9;
+  string basics_date = 10;
+  int32 history_years = 11;
+  bool syncing = 12;
+  int32 bars_current = 13; // 已追上指数日期的在市股票数，避免单只股票的最新日线被当成全市场进度
+}
+
+message ConfigureTushareRequest {
+  string action = 1; // check 仅验证当前配置 / save 验证后保存 / clear 移除页面配置
+  string token = 2;
+}
+
+message ConfigureTushareResponse {
+  string message = 1;
 }
 
 message SyncStockListRequest {
@@ -172,6 +202,7 @@ message SyncRun {
 
 message GetSyncRunsRequest {
   int32 limit = 1; // 默认 20
+  int64 run_id = 2; // 指定时仅查这一条，不受其他任务数量的影响
 }
 
 message GetSyncRunsResponse {

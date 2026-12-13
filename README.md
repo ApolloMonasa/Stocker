@@ -30,8 +30,9 @@ make dev          # 启动 PostgreSQL + 三服务 + 前端，Ctrl-C 全部退出
 
 浏览器打开 http://localhost:5173 ；健康检查 http://localhost:8080/healthz 。
 
-- 首次使用是空库：在「运行状态」页依次同步股票列表、指数、行情、财务（步骤与耗时见 [docs/deploy.md](docs/deploy.md) 的「冷启动」）。
 - 打开面板先注册或登录，账号在本实例内通用。所有已登录账号共享推荐和绩效，均能执行管理操作（见 [docs/auth.md](docs/auth.md)）。
+- 首次登录后，打开 **运行状态 → 一键初始化**。不用先填 Token，首次下载可能需要数小时。可以离开页面，桌面版请保持应用开启。中断后可回到原页继续。
+- 需要股息率、市值等每日指标时，按 [首次使用与 Tushare 配置图解](docs/getting-started.md) 获取自己的 Token，在 **运行状态 → 配置 Tushare** 中验证并保存。
 
 ## 常用命令
 
@@ -47,11 +48,9 @@ python3 scripts/accept-strategies.py   # 端到端验收：逐个策略调一遍
 
 全部命令见 `make help`。
 
-环境变量见 `.env.example`（全部有默认值，可不配置）。配置 `TUSHARE_TOKEN`（免费注册）后会多出三项能力：
-增量同步改为按日补全市场（每天 2 次请求，并把复权因子按昨收重算）、每日指标同步（红利 / 小市值 / 高增长策略需要）、以及股票列表的稳定来源。
-
-> 每日指标接口（`daily_basic`）在免费档**每小时只能调用 1 次、每天 5 次**。系统每半小时自动补一次：最新交易日的截面当天就到，
-> 历史决策日要逐日补齐（5 年约需两个月），在此之前这几类策略只能回测已有截面的区间，页面会显示进度与下次同步时间。
+东方财富、腾讯和新浪的公开接口无需 Token。Tushare 可以提供按日补全市场、交易日历、股票列表和每日指标等能力，各接口有独立权限。
+每日指标按额度先取最新数据，再补历史决策日，红利、小市值和高增长等策略只能回测已有数据覆盖的区间。
+如需通过环境变量管理，见 `.env.example`。已有的 `TUSHARE_TOKEN` 优先于页面设置。
 
 ## 页面
 
@@ -61,7 +60,7 @@ python3 scripts/accept-strategies.py   # 端到端验收：逐个策略调一遍
 | ETF 策略 | 每个策略当前该持有哪只 ETF、近一年回测；点开看区间净值、调仓记录与网格计划 |
 | 涨停监测 | 某日收盘封板名单（连板数、一字 / T 字形态）与"次日开盘买"可执行口径回测 |
 | 策略回测 | 任一策略的自定义区间回测，对比沪深 300；选股类附「换一批股票」随机对照与可成交性统计 |
-| 运行状态 | 数据同步与策略运行记录，手动触发同步 / 运行 |
+| 运行状态 | 一键初始化、Tushare 配置、进度与结果、手动同步和运行策略 |
 
 ## 部署到云服务器
 
@@ -75,8 +74,8 @@ podman-compose -f backend/deploy/docker-compose.prod.yml --env-file .env up -d
 ## 桌面版（Windows / Linux / macOS）
 
 `desktop/` 下是 Electron 打包的桌面版：三个 Go 服务、前端和一份内嵌 PostgreSQL 随应用分发，装好即用，不需要自己装数据库。
-安装包在 [GitHub Releases](https://github.com/ApolloMonasa/Stocker/releases)（当前版本 v1.2.0：Windows 安装程序、Linux deb / rpm、
-macOS zip / dmg，各有 x64 与 arm64 两个架构），由 GitHub Actions 在三个平台原生构建并做冒烟测试后发布，附 `SHA256SUMS`。
+在 [GitHub Releases](https://github.com/ApolloMonasa/Stocker/releases) 下载 Stocker v1.3.0。Windows 提供 x64 安装程序，
+Linux 提供 x64 和 arm64 的 deb / rpm 包，macOS 提供 Apple Silicon 和 Intel 的 zip / dmg 包。安装包由 GitHub Actions 构建，附 `SHA256SUMS`。
 安装包未签名：Windows 可能提示“未知发布者”，macOS 首次打开需在系统设置里放行。
 
 想自己打包：

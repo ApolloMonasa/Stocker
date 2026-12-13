@@ -3,6 +3,8 @@ import { Alert, Button, Card, Col, DatePicker, Divider, InputNumber, Row, Select
 import { PlayCircleOutlined } from '@ant-design/icons'
 import dayjs, { type Dayjs } from 'dayjs'
 import { useMutation } from '@tanstack/react-query'
+import { Link, useOutletContext } from 'react-router-dom'
+import type { DataStatus } from '../api/setup'
 import { fetchBacktest } from '../api/client'
 import { benchmarkName, useStrategies } from '../api/strategies'
 import { fmtPct, pctColor } from '../utils/format'
@@ -12,6 +14,7 @@ import RiskNote from '../components/RiskNote'
 // 回测：选股类（周度 / 月度调仓，次日开盘成交）与 ETF 策略（日频信号）共用同一组统计口径
 export default function BacktestPage() {
   const strategies = useStrategies()
+  const setup = useOutletContext<DataStatus | undefined>()
   const [start, setStart] = useState<Dayjs | null>(dayjs().subtract(3, 'year'))
   const [end, setEnd] = useState<Dayjs | null>(null)
   const [topN, setTopN] = useState<number | null>(10)
@@ -113,6 +116,13 @@ export default function BacktestPage() {
               </Typography.Paragraph>
             )}
             <RiskNote risk={def?.risk} />
+            {def?.needs_basics && !def.basics_ready && (
+              <Alert type="warning" showIcon style={{ marginBottom: 8 }} message={
+                setup?.token_source === 'none'
+                  ? <>本策略需要股息率或市值数据。请先<Link to="/status?setup=tushare">配置 Tushare</Link> 并同步每日指标。</>
+                  : <>还没有每日指标。请到<Link to="/status">运行状态</Link> 查看同步进度和接口权限。</>
+              } />
+            )}
             <Typography.Text type="secondary" style={{ fontSize: 12 }}>
               {def?.category === 'grid'
                 ? '网格策略按区间首日开盘价建仓，基准按同一开盘价买入并持有该 ETF。'

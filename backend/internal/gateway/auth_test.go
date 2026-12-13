@@ -75,10 +75,10 @@ func TestSessionRoutes(t *testing.T) {
 	}
 	name := fmt.Sprintf("session_%d", time.Now().UnixNano())
 	credentials := fmt.Sprintf(`{"username":%q,"password":"local-test-pass"}`, name)
-	for _, path := range []string{"/auth/me", "/recommendations", "/stocks/600519", "/backtest", "/strategies", "/runs"} {
+	for _, path := range []string{"/auth/me", "/recommendations", "/stocks/600519", "/backtest", "/strategies", "/runs", "/setup"} {
 		call("GET", path, "", nil, "", 401)
 	}
-	for _, path := range []string{"/admin/run-strategy", "/admin/track", "/admin/sync", "/portfolio/optimize"} {
+	for _, path := range []string{"/admin/run-strategy", "/admin/track", "/admin/sync", "/portfolio/optimize", "/admin/initialize", "/admin/tushare"} {
 		call("POST", path, "", nil, "", 401)
 	}
 	call("POST", "/auth/register", credentials, nil, "https://untrusted.test", 403)
@@ -98,6 +98,9 @@ func TestSessionRoutes(t *testing.T) {
 		return cs[0]
 	}
 	a := readCookie(first)
+	for _, path := range []string{"/admin/initialize", "/admin/tushare"} {
+		call("POST", path, "{}", a, "https://untrusted.test", 403)
+	}
 	b := readCookie(call("POST", "/auth/login", credentials, nil, "", 200))
 	call("GET", "/auth/me", "", a, "", 200)
 	call("POST", "/auth/logout", "{}", a, "https://untrusted.test", 403)

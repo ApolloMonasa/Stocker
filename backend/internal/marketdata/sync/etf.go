@@ -25,7 +25,7 @@ func (r *Runner) EtfBars() Task {
 // 每只从已入库的最后一根重拉：未收盘时抓到的当日行会在下次同步被覆盖为最终值。
 func (r *Runner) syncEtfBars(ctx context.Context) (int, error) {
 	total := 0
-	for _, e := range etfs.List {
+	for i, e := range etfs.List {
 		if ctx.Err() != nil {
 			return total, ctx.Err()
 		}
@@ -65,6 +65,7 @@ func (r *Runner) syncEtfBars(ctx context.Context) (int, error) {
 		if err := r.syncEtfFactors(ctx, market, e.Code); err != nil {
 			return total, fmt.Errorf("etf %s 复权因子: %w", e.Code, err)
 		}
+		r.progress(ctx, i+1, len(etfs.List), "只 ETF")
 	}
 	return total, nil
 }

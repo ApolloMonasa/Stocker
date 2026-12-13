@@ -1,0 +1,16 @@
+# 只把两个构建阶段需要的源码送入镜像构建上下文。
+**
+!backend/
+!backend/**
+!frontend/
+!frontend/**
+**/.env
+**/.env.*
+**/data/
+**/pki/
+**/node_modules/
+**/dist/
+**/bin/
+**/*.log
+**/*.token
+**/*.pem

@@ -35,6 +35,7 @@ RUN apk add --no-cache ca-certificates tzdata && \
     echo "Asia/Shanghai" > /etc/timezone && \
     adduser -D -u 10001 stocker
 WORKDIR /app
+RUN mkdir -p /app/data/providers && chown 10001 /app/data/providers && chmod 700 /app/data/providers
 COPY --from=go-build /out/ /app/bin/
 COPY --from=web-build /web/dist/ /app/web/
 USER stocker

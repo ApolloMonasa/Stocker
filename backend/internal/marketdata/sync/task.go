@@ -2,9 +2,12 @@ package sync
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
+
+	"stocker/backend/pkg/database"
 )
 
 // 类型和实际请求范围决定能否复用，账号和触发入口不参与比较。
@@ -75,8 +78,24 @@ func (t Task) acquire(ctx context.Context, due func() (bool, error)) (run *activ
 	return run, true, "", nil
 }
 
+type progressKey struct{}
+
+// 长任务仅在批次边界更新运行记录。嵌套的按日同步也向外层增量任务报告进度。
+func (r *Runner) progress(ctx context.Context, done, total int, unit string) {
+	ids, _ := ctx.Value(progressKey{}).([]int64)
+	if len(ids) == 0 {
+		return
+	}
+	b, _ := json.Marshal(map[string]any{"processed": done, "total": total, "unit": unit})
+	if err := r.DB.WithContext(ctx).Model(&database.SyncRun{}).
+		Where("id IN ? AND status = 'running'", ids).Update("detail", string(b)).Error; err != nil {
+		r.Log.Warn("记录同步进度失败", "error", err)
+	}
+}
+
 func (t Task) execute(ctx context.Context, run *activeRun) {
-	run.detail, run.err = t.work(ctx)
+	ids, _ := ctx.Value(progressKey{}).([]int64)
+	run.detail, run.err = t.work(context.WithValue(ctx, progressKey{}, append(ids, run.id)))
 	t.runner.endRun(run.id, t.key.kind, run.detail, run.err)
 	t.runner.mu.Lock()
 	delete(t.runner.active, t.key)

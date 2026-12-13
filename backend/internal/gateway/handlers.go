@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	mdpb "stocker/backend/pkg/proto/marketdata/v1"
 	stpb "stocker/backend/pkg/proto/strategy/v1"
@@ -227,7 +229,32 @@ func newestRuns(runs []runItem, limit int) []runItem {
 	return runs
 }
 
-// handleSync 触发数据同步：kind = stock_list|indexes|incremental|backfill|financials
+// 手动操作和初始化共用同一组触发参数，复用行情服务的任务去重。
+func startSync(ctx context.Context, cl *Clients, kind, beg, end string, count int32) (*mdpb.SyncTriggerResponse, error) {
+	switch kind {
+	case "stock_list":
+		return cl.MD.SyncStockList(ctx, &mdpb.SyncStockListRequest{Full: true})
+	case "indexes":
+		return cl.MD.SyncIndexes(ctx, &mdpb.SyncIndexesRequest{})
+	case "backfill":
+		return cl.MD.SyncDailyBars(ctx, &mdpb.SyncDailyBarsRequest{Mode: mdpb.SyncDailyBarsRequest_MODE_BACKFILL})
+	case "financials":
+		return cl.MD.SyncFinancials(ctx, &mdpb.SyncFinancialsRequest{})
+	case "", "incremental":
+		return cl.MD.SyncDailyBars(ctx, &mdpb.SyncDailyBarsRequest{Mode: mdpb.SyncDailyBarsRequest_MODE_INCREMENTAL})
+	case "etf":
+		return cl.MD.SyncEtfBars(ctx, &mdpb.SyncEtfBarsRequest{})
+	case "bydate":
+		return cl.MD.SyncBarsByDate(ctx, &mdpb.SyncBarsByDateRequest{Beg: beg, End: end})
+	case "basics":
+		return cl.MD.SyncBasics(ctx, &mdpb.SyncBasicsRequest{})
+	case "basics_backfill":
+		return cl.MD.SyncBasics(ctx, &mdpb.SyncBasicsRequest{MaxDates: count, Beg: beg})
+	default:
+		return nil, status.Error(codes.InvalidArgument, "未知同步类型")
+	}
+}
+
 func handleSync(cl *Clients) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
@@ -238,34 +265,8 @@ func handleSync(cl *Clients) gin.HandlerFunc {
 		_ = c.ShouldBindJSON(&body)
 		kind := c.DefaultQuery("kind", body.Kind)
 
-		var (
-			resp *mdpb.SyncTriggerResponse
-			err  error
-		)
-		switch kind {
-		case "stock_list":
-			resp, err = cl.MD.SyncStockList(ctx, &mdpb.SyncStockListRequest{Full: true})
-		case "indexes":
-			resp, err = cl.MD.SyncIndexes(ctx, &mdpb.SyncIndexesRequest{})
-		case "backfill":
-			resp, err = cl.MD.SyncDailyBars(ctx, &mdpb.SyncDailyBarsRequest{Mode: mdpb.SyncDailyBarsRequest_MODE_BACKFILL})
-		case "financials":
-			resp, err = cl.MD.SyncFinancials(ctx, &mdpb.SyncFinancialsRequest{})
-		case "", "incremental":
-			resp, err = cl.MD.SyncDailyBars(ctx, &mdpb.SyncDailyBarsRequest{Mode: mdpb.SyncDailyBarsRequest_MODE_INCREMENTAL})
-		case "etf":
-			resp, err = cl.MD.SyncEtfBars(ctx, &mdpb.SyncEtfBarsRequest{})
-		case "bydate": // 按日补全市场行情并重算复权因子；可带 beg / end
-			resp, err = cl.MD.SyncBarsByDate(ctx, &mdpb.SyncBarsByDateRequest{Beg: c.Query("beg"), End: c.Query("end")})
-		case "basics": // 每日指标：只保证最新交易日的截面（已有、或当天数据未发布则不调用）
-			resp, err = cl.MD.SyncBasics(ctx, &mdpb.SyncBasicsRequest{})
-		case "basics_backfill": // 每日指标历史补数：count 为本次最多调用次数（接口限 1 次/小时、5 次/天，通常只能补 1 个）
-			n, _ := strconv.Atoi(c.DefaultQuery("count", "5"))
-			resp, err = cl.MD.SyncBasics(ctx, &mdpb.SyncBasicsRequest{MaxDates: int32(n), Beg: c.Query("beg")})
-		default:
-			c.JSON(http.StatusBadRequest, gin.H{"message": "未知 kind: " + kind})
-			return
-		}
+		n, _ := strconv.Atoi(c.DefaultQuery("count", "5"))
+		resp, err := startSync(ctx, cl, kind, c.Query("beg"), c.Query("end"), int32(n))
 		if err != nil {
 			grpcError(c, err)
 			return
@@ -312,7 +313,14 @@ func handleTrack(cl *Clients) gin.HandlerFunc {
 }
 
 func grpcError(c *gin.Context, err error) {
-	c.JSON(http.StatusBadGateway, gin.H{"message": err.Error()})
+	code := http.StatusBadGateway
+	switch status.Code(err) {
+	case codes.InvalidArgument:
+		code = http.StatusBadRequest
+	case codes.FailedPrecondition:
+		code = http.StatusConflict
+	}
+	c.JSON(code, gin.H{"message": status.Convert(err).Message()})
 }
 
 // ---- 社区策略 ----

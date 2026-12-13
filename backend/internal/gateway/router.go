@@ -49,6 +49,10 @@ func NewRouter(log *slog.Logger, cl *Clients, db *gorm.DB, corsOrigins []string,
 		})
 	})
 	registerAPI(api, cl)
+	setup := &setupController{db: db, cl: cl, log: log}
+	api.GET("/setup", setup.status)
+	api.POST("/admin/initialize", setup.start)
+	api.POST("/admin/tushare", setup.configure)
 
 	if staticDir != "" {
 		r.NoRoute(func(c *gin.Context) {

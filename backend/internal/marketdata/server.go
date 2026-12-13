@@ -238,7 +238,11 @@ func (s *Server) GetSyncRuns(ctx context.Context, req *pb.GetSyncRunsRequest) (*
 		limit = 20
 	}
 	var runs []database.SyncRun
-	if err := s.DB.WithContext(ctx).Order("id DESC").Limit(limit).Find(&runs).Error; err != nil {
+	q := s.DB.WithContext(ctx)
+	if req.RunId > 0 {
+		q = q.Where("id = ?", req.RunId)
+	}
+	if err := q.Order("id DESC").Limit(limit).Find(&runs).Error; err != nil {
 		return nil, status.Errorf(codes.Internal, "%v", err)
 	}
 	out := &pb.GetSyncRunsResponse{Runs: make([]*pb.SyncRun, 0, len(runs))}

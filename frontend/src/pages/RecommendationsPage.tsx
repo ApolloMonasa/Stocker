@@ -3,7 +3,8 @@ import { Alert, Button, Card, Col, Drawer, Empty, Progress, Row, Select, Space, 
 import { DownloadOutlined, ReloadOutlined } from '@ant-design/icons'
 import { useQuery } from '@tanstack/react-query'
 import type { ColumnsType } from 'antd/es/table'
-import { Link } from 'react-router-dom'
+import { Link, useOutletContext, useSearchParams } from 'react-router-dom'
+import type { DataStatus } from '../api/setup'
 import {
   fetchPerformance,
   fetchRecommendations,
@@ -31,23 +32,26 @@ function factorMap(r: Recommendation): Record<string, number> {
 }
 
 export default function RecommendationsPage() {
-  const [week, setWeek] = useState<string | undefined>(undefined)
+  // 从初始化结果进入时直接打开那次生成的名单，不覆盖用户通常在首页选的策略。
+  const [params, setParams] = useSearchParams()
+  const fromSetup = params.get('from') === 'initialization'
+  const setupWeek = params.get('week') || ''
+  const [week, setWeek] = useState<string | undefined>(
+    fromSetup && /^\d{4}-W\d{2}$/.test(setupWeek) ? setupWeek : undefined,
+  )
   const [strategy, setStrategy] = useState<string>(
-    () => localStorage.getItem(LAST_STRATEGY_KEY) || 'multi_factor',
+    () => fromSetup ? 'multi_factor' : localStorage.getItem(LAST_STRATEGY_KEY) || 'multi_factor',
   )
   const [drawerStock, setDrawerStock] = useState<Recommendation | null>(null)
   const [selectedCodes, setSelectedCodes] = useState<string[]>([])
 
   const strategies = useStrategies()
+  const setup = useOutletContext<DataStatus | undefined>()
+  const needsToken = setup?.token_source === 'none'
   // 当前策略的定义；注册表还没返回、或本地库里没有这个策略时为 undefined（按多因子口径展示）
   const def: StrategyInfo | undefined = strategies.byCode(strategy)
   const isPick = isPickStrategy(def)
   const primary = def?.metrics?.find((m) => m.key === def.primary)
-
-  // 切换策略时记住上次选择，下次打开直接回到该策略
-  useEffect(() => {
-    localStorage.setItem(LAST_STRATEGY_KEY, strategy)
-  }, [strategy])
 
   const recQuery = useQuery({
     queryKey: ['recommendations', week, strategy],
@@ -176,6 +180,8 @@ export default function RecommendationsPage() {
             <Select<string>
               value={strategy}
               onChange={(next) => {
+                if (fromSetup) setParams({}, { replace: true })
+                localStorage.setItem(LAST_STRATEGY_KEY, next)
                 setStrategy(next)
                 setWeek(undefined)
               }}
@@ -210,7 +216,8 @@ export default function RecommendationsPage() {
                     } / ${strategies.basics?.candidates ?? 0} 期`
                   : '该策略依赖每日指标（股息率 / 市值），库里还没有这份数据'
               }
-              description={basicsProgressText(strategies.basics, def.basics_ready)}
+              description={<>{basicsProgressText(strategies.basics, def.basics_ready, !needsToken)}{' '}
+                <Link to={needsToken ? '/status?setup=tushare' : '/status'}>{needsToken ? '配置 Tushare' : '查看运行状态'}</Link></>}
             />
           )}
           <Row gutter={16}>
@@ -264,7 +271,10 @@ export default function RecommendationsPage() {
                 <Tag.CheckableTag
                   key={w.week}
                   checked={(week ?? currentWeek) === w.week}
-                  onChange={() => setWeek(w.week === week && week ? undefined : w.week)}
+                  onChange={() => {
+                    if (fromSetup) setParams({ from: 'initialization', ...(week === w.week ? {} : { week: w.week }) }, { replace: true })
+                    setWeek(w.week === week && week ? undefined : w.week)
+                  }}
                 >
                   {w.week}
                 </Tag.CheckableTag>
@@ -312,8 +322,10 @@ export default function RecommendationsPage() {
               emptyText: (
                 <Empty
                   description={
-                    def?.needs_basics && !def.basics_ready
-                      ? '暂无推荐：等每日指标截面到位后才能选股（见上方说明）'
+                    setup && !setup.bars_date
+                      ? <>还没有股票日线，请先在<Link to="/status">运行状态</Link>初始化数据。</>
+                      : def?.needs_basics && !def.basics_ready
+                      ? '该策略需要每日指标，请查看上方说明。'
                       : def?.rebalance === 'monthly'
                         ? '该策略按月调仓，只在每月最后一个交易日生成。可到「运行状态」页点击「运行策略」生成当期'
                         : '暂无推荐。本周最后一个交易日的收盘行情到齐后，可在「运行状态」页运行策略'

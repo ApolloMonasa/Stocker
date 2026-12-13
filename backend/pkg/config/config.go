@@ -26,6 +26,11 @@ func init() { loadDotenv() }
 
 func getenv(key, def string) string {
 	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		// 旧模板里的空值（如 TUSHARE_TOKEN=   # 说明）会被 godotenv 解析成整段注释。
+		// 仅处理那三项可选配置，其他变量可能合法地以 # 开头。
+		if (key == "TUSHARE_TOKEN" || key == "CORS_ORIGINS" || key == "GATEWAY_STATIC_DIR") && strings.HasPrefix(v, "#") {
+			return def
+		}
 		return v
 	}
 	return def
@@ -59,7 +64,7 @@ func getenvBool(key string, def bool) bool {
 }
 
 func getenvSlice(key string, def []string) []string {
-	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+	if v := getenv(key, ""); v != "" {
 		parts := strings.Split(v, ",")
 		for i := range parts {
 			parts[i] = strings.TrimSpace(parts[i])
@@ -131,8 +136,8 @@ type MarketData struct {
 	IncludeBSE     bool    // 北交所
 	DailySyncCron  string  // 交易日增量同步
 	BasicsSyncCron string  // 每日指标（股息率 / 市值）的滴灌任务；5 字段 cron（分 时 日 月 周）
-	BarsSource     string  // K线数据源：eastmoney（默认）| tencent | sina | auto
-	TushareToken   string  // Tushare Pro token（官方接口，免 IP 封锁）
+	BarsSource     string  // K 线数据源：eastmoney | tencent | sina | auto（默认）
+	TushareToken   string  // 由环境变量管理的 Tushare Pro Token
 	TushareQPS     float64 // Tushare 专属限速（免费档 50 次/分钟 ≈ 0.8）
 	// FinancialPeriods 每只股票抓多少期（季度）财务指标。五年行情 + TTM 要用到决策日前 4 期，所以要 28 期左右；
 	// 以前固定 12 期，基本面类策略只能回测近三年。每只股票仍是一次调用，多抓几期不多花额度。
@@ -147,14 +152,14 @@ func LoadMarketData() MarketData {
 	return MarketData{
 		Common:         commonFromEnv(),
 		GRPCAddr:       getenv("MARKET_DATA_GRPC_ADDR", ":9091"),
-		RateLimitRPS:   getenvFloat("RATE_LIMIT_RPS", 4),
+		RateLimitRPS:   getenvFloat("RATE_LIMIT_RPS", 3),
 		SyncBatchSize:  getenvInt("SYNC_BATCH_SIZE", 50),
 		HistoryYears:   getenvInt("HISTORY_YEARS", 5),
 		IncludeSTAR:    getenvBool("INCLUDE_STAR", false),
 		IncludeBSE:     getenvBool("INCLUDE_BSE", false),
 		DailySyncCron:  getenv("DAILY_SYNC_CRON", "0 17 * * 1-5"),
 		BasicsSyncCron: getenv("BASICS_SYNC_CRON", "20,50 9-23 * * *"),
-		BarsSource:     getenv("BARS_SOURCE", "eastmoney"),
+		BarsSource:     getenv("BARS_SOURCE", "auto"),
 		TushareToken:   getenv("TUSHARE_TOKEN", ""),
 		TushareQPS:     getenvFloat("TUSHARE_QPS", 0.8),
 

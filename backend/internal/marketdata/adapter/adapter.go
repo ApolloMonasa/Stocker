@@ -19,19 +19,18 @@ import (
 )
 
 // jitterPause 随机抖动 0~350ms：固定节律是明显的机器人特征，打散后更像自然浏览。
-var jitterRand = rand.New(rand.NewSource(time.Now().UnixNano()))
-
 func jitterPause() time.Duration {
-	return time.Duration(jitterRand.Intn(350)) * time.Millisecond
+	return time.Duration(rand.Intn(350)) * time.Millisecond
 }
 
 // StockInfo 股票基础信息（来自列表接口）。
 type StockInfo struct {
-	Code     string // 6 位代码
-	Name     string
-	Industry string
-	ListDate string // YYYY-MM-DD
-	Market   int    // 市场号（东财 1=沪 0=深/北）
+	Code         string // 6 位代码
+	Name         string
+	Industry     string
+	ListDate     string // YYYY-MM-DD
+	Market       int    // 市场号（东财 1=沪 0=深/北）
+	Supplemental bool   // 备用名单只补充在市股票，行业分类可能不同，不据此判定退市
 }
 
 // KlineRow 日K（不复权）。
@@ -226,10 +225,12 @@ type Composite struct {
 	sn *Sina
 	ts *Tushare // 配置了 TUSHARE_TOKEN 时启用（官方 token 制接口，无 IP 封锁）
 
-	rawChain []*srcEntry // 不复权K线候选链
-	hfqChain []*srcEntry // 后复权候选链（新浪无此能力，不入链）
-	idxChain []*srcEntry // 指数候选链
-	finChain []*srcEntry // 财务候选链
+	rawChain  []*srcEntry // 不复权K线候选链
+	hfqChain  []*srcEntry // 后复权候选链（新浪无此能力，不入链）
+	etfChain  []*srcEntry // 场内基金不使用个股专属接口
+	idxChain  []*srcEntry // 指数候选链
+	listChain []*srcEntry // 股票列表候选链
+	finChain  []*srcEntry // 财务候选链
 }
 
 var _ Source = (*Composite)(nil)
@@ -283,7 +284,7 @@ func (c *Composite) EtfAdjCloses(ctx context.Context, market int, code, beg, end
 //
 //	auto（推荐）—— 按东财→腾讯→新浪自动故障转移
 //	eastmoney | tencent | sina —— 固定首选源（失败仍会向后兜底）
-func NewSource(log *slog.Logger, qps float64, barsSource, tushareToken string, tushareQPS float64) *Composite {
+func NewSource(log *slog.Logger, qps float64, barsSource, tushareToken string, tushareQPS float64) Source {
 	c := &Composite{
 		em: NewEastmoney(log, qps),
 		tx: NewTencent(log, qps),
@@ -337,12 +338,32 @@ func NewSource(log *slog.Logger, qps float64, barsSource, tushareToken string, t
 		c.hfqChain = []*srcEntry{em, tx}
 		c.idxChain = []*srcEntry{em, tx, sn}
 	}
+	c.etfChain = c.rawChain
+	if barsSource == "auto" || barsSource == "" {
+		c.etfChain = []*srcEntry{tx, em, sn}
+	}
+	// 东财列表、行情、财务分别走不同主机，Tushare 各接口也有独立权限和限额。
+	// 复用客户端的限速器，但不让 K 线主机断连导致列表和财务也进入冷却。
+	c.listChain = []*srcEntry{
+		{name: "eastmoney", impl: c.em},
+		{name: "东方财富数据中心", impl: &selectionList{em: c.em, endpoint: emSelection}},
+	}
+	c.finChain = []*srcEntry{{name: "eastmoney", impl: c.em}}
+	if c.ts != nil {
+		c.listChain = prepend(c.listChain, &srcEntry{name: "tushare", impl: c.ts})
+		c.finChain = prepend(c.finChain, &srcEntry{name: "tushare", impl: c.ts})
+	}
 	// 有 token 时 tushare 优先（官方接口稳定；固定单源模式同样插入，失败向后兜底）
 	c.rawChain = prepend(c.rawChain, ts)
 	c.hfqChain = prepend(c.hfqChain, ts)
 	c.idxChain = prepend(c.idxChain, ts)
-	c.finChain = []*srcEntry{em}
-	c.finChain = prepend(c.finChain, ts)
+	if c.ts == nil {
+		// 只暴露真正可用的能力，避免类型断言让定时任务误走 Tushare 专属接口。
+		return struct {
+			Source
+			RealtimeSource
+		}{c, c}
+	}
 	return c
 }
 
@@ -389,13 +410,16 @@ func tryChain[T any](chain []*srcEntry, call func(impl any) (v T, supported bool
 }
 
 func (c *Composite) ListStocks(ctx context.Context) ([]StockInfo, error) {
-	// 列表目前仅东财实现（含 push2delay 主机回退）
-	return tryChain(c.rawChain, func(impl any) ([]StockInfo, bool, error) {
+	// 优先使用已配置的 Tushare 或东财行情列表，失败时尝试东财数据中心的在市股票名单。
+	return tryChain(c.listChain, func(impl any) ([]StockInfo, bool, error) {
 		p, ok := impl.(listProvider)
 		if !ok {
 			return nil, false, nil
 		}
 		v, err := p.ListStocks(ctx)
+		if err == nil && len(v) == 0 {
+			err = errors.New("股票列表为空")
+		}
 		return v, true, err
 	})
 }
@@ -414,13 +438,7 @@ func (c *Composite) StockKlines(ctx context.Context, market int, code, beg, end 
 // EtfKlines 场内基金日线：腾讯优先（实测稳定支持 ETF），东财 / 新浪兜底。
 // Tushare 不入链——它的 ETF 行情属于 fund_daily，免费档无权限，走 daily 会被当成深市代码。
 func (c *Composite) EtfKlines(ctx context.Context, market int, code, beg, end string) ([]KlineRow, error) {
-	chain := make([]*srcEntry, 0, len(c.rawChain))
-	for _, e := range c.rawChain {
-		if e.name != "tushare" {
-			chain = append(chain, e)
-		}
-	}
-	return tryChain(chain, func(impl any) ([]KlineRow, bool, error) {
+	return tryChain(c.etfChain, func(impl any) ([]KlineRow, bool, error) {
 		p, ok := impl.(klinesProvider)
 		if !ok {
 			return nil, false, nil

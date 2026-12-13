@@ -72,11 +72,15 @@ func (r *Runner) Financials(codes []string) Task {
 				}
 				done++
 			}
-			if (i+1)%r.Cfg.SyncBatchSize == 0 {
+			if (i+1)%max(1, r.Cfg.SyncBatchSize) == 0 || i == 0 {
+				r.progress(ctx, i+1, len(stocks), "只股票")
 				r.Log.Info("financials progress",
 					"done", done, "failed", failed, "total", len(stocks),
 					"rows", rowsTotal, "elapsed", time.Since(start).Round(time.Second))
 			}
+		}
+		if rowsTotal == 0 {
+			return nil, fmt.Errorf("未获取到财务指标，请检查数据源后重试")
 		}
 		return map[string]any{
 			"stocks": len(stocks), "done": done, "failed": failed,
@@ -148,5 +152,7 @@ func (r *Runner) financialsDue(ctx context.Context, staleDays int) (bool, error)
 		(!runningSince.IsZero() && now.Sub(runningSince) < financialsRunningTTL) {
 		return false, nil
 	}
-	return true, nil
+	var ready bool
+	err = r.DB.WithContext(ctx).Raw("SELECT EXISTS (SELECT 1 FROM stocks WHERE NOT delisted)").Scan(&ready).Error
+	return ready, err
 }

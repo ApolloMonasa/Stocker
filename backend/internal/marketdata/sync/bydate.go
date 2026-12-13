@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
 	"stocker/backend/internal/marketdata/adapter"
@@ -52,12 +53,11 @@ func (r *Runner) DailyByDate(beg, end string) Task {
 			return nil, fmt.Errorf("当前数据源不支持按日行情（需配置 TUSHARE_TOKEN）")
 		}
 		if end == "" {
-			end = time.Now().Format("2006-01-02")
+			end = r.now().Format(time.DateOnly)
 		}
 		if beg == "" {
-			var last string
-			if err := r.DB.WithContext(ctx).Model(&database.DailyBar{}).
-				Select("COALESCE(MAX(trade_date), '')").Scan(&last).Error; err != nil {
+			last, err := r.lastCoveredDay(ctx, end)
+			if err != nil {
 				return nil, err
 			}
 			if last == "" {
@@ -80,6 +80,13 @@ func (r *Runner) DailyByDate(beg, end string) Task {
 			return nil, err
 		}
 		if len(dates) == 0 {
+			var hasCalendar bool
+			if err := r.DB.WithContext(ctx).Raw("SELECT EXISTS (SELECT 1 FROM trade_calendar WHERE is_open AND date <= ?)", end).Scan(&hasCalendar).Error; err != nil {
+				return nil, err
+			}
+			if !hasCalendar {
+				return nil, fmt.Errorf("交易日历为空，请先同步指数与日历")
+			}
 			return map[string]any{"days": 0, "rows": 0, "message": "区间内无交易日"}, nil
 		}
 
@@ -90,7 +97,7 @@ func (r *Runner) DailyByDate(beg, end string) Task {
 		}
 		start := time.Now()
 		days, rowsTotal, factorRows := 0, 0, 0
-		for _, d := range dates {
+		for i, d := range dates {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
@@ -109,12 +116,6 @@ func (r *Runner) DailyByDate(beg, end string) Task {
 					Volume: k.Volume, Amount: k.Amount, PreClose: k.PreClose,
 				})
 			}
-			if err := r.DB.WithContext(ctx).Clauses(clause.OnConflict{
-				Columns:   []clause.Column{{Name: "stock_code"}, {Name: "trade_date"}},
-				DoUpdates: clause.AssignmentColumns([]string{"open", "high", "low", "close", "volume", "amount", "pre_close"}),
-			}).CreateInBatches(bars, 2000).Error; err != nil {
-				return nil, err
-			}
 			factors := make([]factorUpdate, 0, len(rows))
 			for _, k := range rows {
 				state, hasPrev := prev[k.Code]
@@ -125,13 +126,24 @@ func (r *Runner) DailyByDate(beg, end string) Task {
 				prev[k.Code] = adjState{Close: k.Close, Adj: adj}
 				factors = append(factors, factorUpdate{Code: k.Code, Adj: adj})
 			}
-			if err := r.updateFactorsOnDate(ctx, d, factors); err != nil {
+			// 断点是“最后一整个入库交易日”。日线与因子一起提交，避免退出时只写了日线，
+			// 重启却从次日开始沿用未完成的因子。
+			if err := r.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+				if err := tx.Clauses(clause.OnConflict{
+					Columns:   []clause.Column{{Name: "stock_code"}, {Name: "trade_date"}},
+					DoUpdates: clause.AssignmentColumns([]string{"open", "high", "low", "close", "volume", "amount", "pre_close"}),
+				}).CreateInBatches(bars, 2000).Error; err != nil {
+					return err
+				}
+				return updateFactorsOnDate(tx, d, factors)
+			}); err != nil {
 				return nil, err
 			}
 			days++
 			rowsTotal += len(rows)
 			factorRows += len(factors)
-			if days%20 == 0 {
+			if days%20 == 0 || days == 1 {
+				r.progress(ctx, i+1, len(dates), "个交易日")
 				r.Log.Info("bars by date progress", "date", d, "days", days, "total_days", len(dates),
 					"rows", rowsTotal, "elapsed", time.Since(start).Round(time.Second))
 			}
@@ -141,6 +153,21 @@ func (r *Runner) DailyByDate(beg, end string) Task {
 			"from": dates[0], "to": dates[len(dates)-1], "elapsed_sec": time.Since(start).Seconds(),
 		}, nil
 	})
+}
+
+// 逐股冷启动中断后，可能只有前几只股票有今天的行情。切换到按日同步时，
+// 不能拿这些股票的最大日期当作全市场断点。历史分母只算当时已上市的在市股票。
+func (r *Runner) lastCoveredDay(ctx context.Context, end string) (string, error) {
+	var last string
+	err := r.DB.WithContext(ctx).Raw(`
+		WITH days AS (
+			SELECT trade_date, count(*) AS n FROM daily_bars
+			WHERE trade_date <= ? AND close > 0 GROUP BY trade_date
+		)
+		SELECT trade_date FROM days
+		WHERE n * 10 >= 9 * (SELECT count(*) FROM stocks WHERE NOT delisted AND list_date <= days.trade_date)
+		ORDER BY trade_date DESC LIMIT 1`, end).Scan(&last).Error
+	return last, err
 }
 
 // lastBarsBefore 每只股票在 date 之前最后一根 K 线的收盘与因子（链式起点）。
@@ -164,7 +191,7 @@ func (r *Runner) lastBarsBefore(ctx context.Context, date string) (map[string]ad
 }
 
 // updateFactorsOnDate 批量回写某日的复权因子：UPDATE ... FROM (VALUES ...)，每批 800 行。
-func (r *Runner) updateFactorsOnDate(ctx context.Context, date string, factors []factorUpdate) error {
+func updateFactorsOnDate(tx *gorm.DB, date string, factors []factorUpdate) error {
 	for lo := 0; lo < len(factors); lo += 800 {
 		hi := min(lo+800, len(factors))
 		var sb strings.Builder
@@ -179,7 +206,7 @@ func (r *Runner) updateFactorsOnDate(ctx context.Context, date string, factors [
 		}
 		args = append(args, date)
 		sb.WriteString(") AS v(code, f) WHERE d.stock_code = v.code AND d.trade_date = ?")
-		if err := r.DB.WithContext(ctx).Exec(sb.String(), args...).Error; err != nil {
+		if err := tx.Exec(sb.String(), args...).Error; err != nil {
 			return err
 		}
 	}

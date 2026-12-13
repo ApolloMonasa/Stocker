@@ -52,13 +52,16 @@ export function useStrategies() {
  * 每日指标进度说明。ready = 最新截面是否已入库。
  * Tushare 对该接口限 1 次/小时、5 次/天，历史决策日由系统逐日补齐——页面要把"为什么慢"讲清楚。
  */
-export function basicsProgressText(b: BasicsStatus | null | undefined, ready: boolean): string {
+export function basicsProgressText(b: BasicsStatus | null | undefined, ready: boolean, configured = true): string {
+  if (!configured) {
+    return '每日指标需要 Tushare Token 和对应接口权限。未配置时不会自动下载，已有数据仍可使用。'
+  }
   const next = b?.next_call_at ? `，下次可调用时间 ${b.next_call_at}` : ''
   const used = b ? `最近 24 小时已调用 ${b.recent_calls} 次（每天上限 ${b.max_per_day} 次）${next}` : ''
   if (!ready) {
-    return `系统会自动同步（Tushare 对每日指标接口限 1 次/小时、5 次/天，被拒的调用同样计数）${
+    return `请确认 Tushare 账号有每日指标权限。服务运行时会按额度自动同步，接口拒绝的调用也可能计数${
       used ? `；${used}` : ''
-    }。取到最新截面后即可生成推荐；也可以到「运行状态」页点「每日指标」。`
+    }。也可以到「运行状态」单独同步每日指标。`
   }
   const left = (b?.candidates ?? 0) - (b?.have ?? 0)
   return `回测只覆盖已有截面的区间：历史决策日由系统自动逐日补齐${

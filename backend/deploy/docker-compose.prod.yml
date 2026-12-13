@@ -1,7 +1,7 @@
 # 生产编排：PostgreSQL + 三服务（同一镜像不同入口）。
 # 使用：podman-compose -f backend/deploy/docker-compose.prod.yml up -d
 #       或 docker compose -f backend/deploy/docker-compose.prod.yml up -d
-# 首次部署后进入 gateway 容器执行冷启动（见 docs/deploy.md）。
+# 首次部署后登录，打开「运行状态」进行一键初始化（见 docs/deploy.md）。
 name: stocker
 
 x-common: &common
@@ -13,10 +13,6 @@ x-common: &common
     STOCKER_PKI_DIR: /identity
     MARKET_DATA_GRPC_ADDR: market-data:9091
     STRATEGY_GRPC_ADDR: strategy:9092
-    BARS_SOURCE: ${BARS_SOURCE:-eastmoney}
-    RATE_LIMIT_RPS: ${RATE_LIMIT_RPS:-4}
-    TUSHARE_TOKEN: ${TUSHARE_TOKEN:-}
-    TUSHARE_QPS: ${TUSHARE_QPS:-0.8}
   depends_on:
     postgres:
       condition: service_healthy
@@ -72,9 +68,14 @@ services:
     entrypoint: ["/app/bin/market-data"]
     volumes:
       - market-identity:/identity:ro
+      - stocker-providers:/app/data/providers
     environment:
       <<: *common-env
       MARKET_DATA_GRPC_ADDR: ":9091"
+      BARS_SOURCE: ${BARS_SOURCE:-auto}
+      RATE_LIMIT_RPS: ${RATE_LIMIT_RPS:-3}
+      TUSHARE_TOKEN: ${TUSHARE_TOKEN:-}
+      TUSHARE_QPS: ${TUSHARE_QPS:-0.8}
 
   strategy:
     <<: *common
@@ -110,6 +111,7 @@ services:
 
 volumes:
   stocker-pgdata:
+  stocker-providers:
   stocker-pki:
   gateway-identity:
   market-identity:

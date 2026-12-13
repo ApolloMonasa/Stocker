@@ -32,6 +32,8 @@ const basicsPublish = 17*60 + 30
 
 // BasicsAvailable 当前数据源是否支持每日指标（需要 TUSHARE_TOKEN）。
 func (r *Runner) BasicsAvailable() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	_, ok := r.Src.(adapter.BasicsByDateSource)
 	return ok
 }
@@ -172,10 +174,15 @@ func (r *Runner) Basics(maxDates int, beg string) Task {
 // SyncBasicsDrip 定时任务入口（每半小时一次）：有该取的截面、且额度与间隔都允许时才调用一次，
 // 否则静默返回——不然每半小时都会在运行记录里留一条"额度不足"。没配 TUSHARE_TOKEN 时同样静默。
 func (r *Runner) SyncBasicsDrip(ctx context.Context) error {
-	if !r.BasicsAvailable() {
-		return nil
-	}
 	_, _, err := r.Basics(1, "").runIf(ctx, func() (bool, error) {
+		// runIf 持有 mu，与配置切换互斥。空库等初始化完成日历后再检查。
+		if _, ok := r.Src.(adapter.BasicsByDateSource); !ok {
+			return false, nil
+		}
+		var ready bool
+		if err := r.DB.WithContext(ctx).Raw("SELECT EXISTS (SELECT 1 FROM trade_calendar WHERE is_open AND date <= ?)", r.now().Format(time.DateOnly)).Scan(&ready).Error; err != nil || !ready {
+			return false, err
+		}
 		plan, err := r.basicsPlan(ctx, "")
 		if err != nil || (!plan.latestDue && len(plan.dates) == 0) {
 			return false, err

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -17,7 +18,7 @@ import (
 )
 
 // Tushare Pro 官方数据接口（https://tushare.pro）。
-// token 制（注册免费送 120 积分），官方服务端按积分限频而非封 IP——
+// Token 制，官方服务端按账号权限及接口限频。
 // 这是东财/腾讯网页接口被封时的稳定替代源。
 //
 // 接口能力与本项目口径的对应：
@@ -46,9 +47,11 @@ type Tushare struct {
 func NewTushare(log *slog.Logger, token string, qps float64) *Tushare {
 	return &Tushare{
 		token: token,
-		http:  &http.Client{Timeout: 20 * time.Second},
-		lim:   rate.NewLimiter(rate.Limit(qps), 1),
-		log:   log,
+		http: &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse // 不向重定向地址转发含凭证的请求体
+		}},
+		lim: rate.NewLimiter(rate.Limit(qps), 1),
+		log: log,
 	}
 }
 
@@ -102,13 +105,18 @@ func (t *Tushare) call(ctx context.Context, api string, params map[string]any, f
 	if err != nil {
 		return nil, err
 	}
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
-	resp.Body.Close()
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("tushare %s: HTTP %d", api, resp.StatusCode)
+	}
 	var out tsResponse
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return nil, fmt.Errorf("tushare decode: %w (%.200s)", err, raw)
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(&out); err != nil {
+		return nil, fmt.Errorf("tushare %s: 数据源响应格式异常", api)
 	}
 	if out.Code != 0 {
+		if t.token != "" {
+			out.Msg = strings.ReplaceAll(out.Msg, t.token, "[已隐藏]")
+		}
 		return nil, fmt.Errorf("tushare %s: %s", api, out.Msg)
 	}
 	rows := make([]map[string]any, 0, len(out.Data.Items))
@@ -122,6 +130,31 @@ func (t *Tushare) call(ctx context.Context, api string, params map[string]any, f
 		rows = append(rows, row)
 	}
 	return rows, nil
+}
+
+// Verify 只请求一次普通日线，不消耗 daily_basic、stock_basic 等单独限额。
+// 不把第三方的原始响应传给用户，避免凭证被回显。
+func (t *Tushare) Verify(ctx context.Context, now time.Time) error {
+	rows, err := t.StockKlines(ctx, 1, "600519", now.AddDate(0, 0, -30).Format(time.DateOnly), now.Format(time.DateOnly))
+	if err != nil {
+		msg := strings.ToLower(err.Error())
+		switch {
+		case strings.Contains(msg, "频率") || strings.Contains(msg, "超限") || strings.Contains(msg, "429"):
+			return errors.New("Tushare 暂时限流，请稍后再验证，避免连续重试")
+		case strings.Contains(msg, "token") || strings.Contains(msg, "401"):
+			return errors.New("当前 Token 无效或已失效，请到 Tushare 个人中心重新复制完整的 Token")
+		case strings.Contains(msg, "权限") || strings.Contains(msg, "积分") || strings.Contains(msg, "403"):
+			return errors.New("此账号无法访问 Tushare 日线（daily），请在官网查看接口权限")
+		default:
+			return errors.New("暂时无法验证，请检查 Stocker 所在设备能否连接 Tushare，再重试")
+		}
+	}
+	for _, row := range rows {
+		if row.Close > 0 {
+			return nil
+		}
+	}
+	return errors.New("Tushare 没有返回可用的日线，请稍后再试")
 }
 
 func tsStr(v any) string {

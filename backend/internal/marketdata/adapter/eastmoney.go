@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/time/rate"
@@ -37,6 +38,11 @@ type Eastmoney struct {
 	lim        *rate.Limiter
 	log        *slog.Logger
 	sleep      func(ctx context.Context, d time.Duration) error
+	// 列表分约 60 页，连接中断后保留本次已经取到的整页，不能把它作为完整名单入库。
+	listMu     sync.Mutex
+	listDate   string
+	listTotal  int
+	listPrefix []StockInfo
 }
 
 func NewEastmoney(log *slog.Logger, qps float64) *Eastmoney {
@@ -114,11 +120,13 @@ func (e *Eastmoney) getJSON(ctx context.Context, rawURL string, out any) error {
 // getJSONAnyHost 依次尝试多个主机（每个主机内部含退避重试）。
 func (e *Eastmoney) getJSONAnyHost(ctx context.Context, hosts []string, path string, out any) error {
 	var lastErr error
-	for _, h := range hosts {
+	for i, h := range hosts {
 		if err := e.getJSON(ctx, h+path, out); err != nil {
 			lastErr = err
 			continue
 		}
+		// 当页成功的主机优先用于下一页，避免对断开的主机每页再次重试。
+		hosts[0], hosts[i] = hosts[i], hosts[0]
 		return nil
 	}
 	return lastErr
@@ -174,13 +182,56 @@ type emStockField struct {
 }
 
 func (e *Eastmoney) ListStocks(ctx context.Context) ([]StockInfo, error) {
-	var all []StockInfo
-	for pn := 1; ; pn++ {
+	hosts := []string{e.base, emListFallback}
+	return e.readList(time.Now().Format(time.DateOnly), func(pn int) (emListResp, error) {
 		path := fmt.Sprintf("/api/qt/clist/get?pn=%d&pz=%d&po=1&np=1&fltt=2&invt=2&fid=f12&fs=%s&fields=f12,f13,f14,f26,f100",
 			pn, emPageSize, url.QueryEscape(emListFS))
 		var resp emListResp
-		if err := e.getJSONAnyHost(ctx, []string{e.base, emListFallback}, path, &resp); err != nil {
-			return nil, fmt.Errorf("page %d: %w", pn, err)
+		err := e.getJSONAnyHost(ctx, hosts, path, &resp)
+		if err != nil && ctx.Err() == nil && e.log != nil {
+			e.log.Warn("股票列表请求失败", "page", pn, "error", err)
+		}
+		return resp, err
+	})
+}
+
+func (e *Eastmoney) readList(today string, page func(int) (emListResp, error)) ([]StockInfo, error) {
+	e.listMu.Lock()
+	defer e.listMu.Unlock()
+	// 只允许同一天续抓。重读交界的一页核对代码和总数，名单发生变化就从头开始。
+	var all []StockInfo
+	if e.listDate == today {
+		all = e.listPrefix
+	}
+	e.listPrefix = nil
+	start := max(1, len(all)/emPageSize)
+	for pn := start; ; pn++ {
+		resp, err := page(pn)
+		if err != nil {
+			e.listDate, e.listPrefix = today, all
+			return nil, fmt.Errorf("东方财富股票列表第 %d 页下载中断，请稍后重试", pn)
+		}
+		if pn == start && len(all) > 0 {
+			match := resp.Data.Total == e.listTotal && len(resp.Data.Diff) == emPageSize
+			for i, d := range resp.Data.Diff {
+				if !match || d.F12 != all[(pn-1)*emPageSize+i].Code {
+					match = false
+					break
+				}
+			}
+			if !match {
+				all = nil
+				start = 0
+				pn = 0
+				continue
+			}
+			all = all[:(pn-1)*emPageSize]
+		}
+		if pn == 1 {
+			e.listTotal = resp.Data.Total
+		}
+		if resp.Data.Total != e.listTotal {
+			return nil, fmt.Errorf("股票列表总数发生变化，请稍后重试")
 		}
 		for _, d := range resp.Data.Diff {
 			all = append(all, StockInfo{
@@ -190,6 +241,12 @@ func (e *Eastmoney) ListStocks(ctx context.Context) ([]StockInfo, error) {
 				ListDate: ymd8(d.F26.n),
 				Market:   d.F13,
 			})
+		}
+		if len(resp.Data.Diff) > emPageSize || (resp.Data.Total > 0 && len(all) > resp.Data.Total) {
+			return nil, fmt.Errorf("股票列表分页数量不一致，请稍后重试")
+		}
+		if len(resp.Data.Diff) < emPageSize && len(all) < resp.Data.Total {
+			return nil, fmt.Errorf("股票列表不完整，只收到 %d / %d 只，请稍后重试", len(all), resp.Data.Total)
 		}
 		if len(resp.Data.Diff) < emPageSize || (resp.Data.Total > 0 && len(all) >= resp.Data.Total) {
 			break

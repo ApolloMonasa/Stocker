@@ -38,8 +38,10 @@ BARS_SOURCE=auto
 # 对外部行情接口的每秒请求数上限。回填期间宁慢勿封：被数据源封 IP 后要数小时才恢复。
 RATE_LIMIT_RPS=3
 
-# Tushare Pro token（tushare.pro 免费注册）。配置后所有数据优先走官方接口；
-# 股票列表只有东财和 Tushare 两个来源，东财限流时（运行记录里出现 EOF）只能靠它。
+# Tushare 可选。推荐登录后在「运行状态 → 配置 Tushare」按图示操作，保存即可生效。
+# 手动方式：登录 https://tushare.pro/ → 个人中心 → 账号与 TOKEN → 复制。
+# 删除下一行开头的 # 和空格，将自己的 Token 粘贴到等号后，保存后重启后台服务。
+# 本文件配置优先于页面设置。请勿分享凭证。每日指标等接口权限以个人账号为准。
 # TUSHARE_TOKEN=
 `
 
