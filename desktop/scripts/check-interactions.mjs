@@ -98,6 +98,11 @@ try {
       await dialog.getByRole('button', { name: '移除 Token' }).click()
       await confirm.getByRole('button', { name: /移\s*除/ }).click()
       await open.waitFor()
+    } else if (how === 'click' && !values.reference) {
+      // 弹窗刚出现时焦点可能还在打开它的按钮上，直接按 Esc 也应关闭。
+      await page.keyboard.press('Escape')
+      await dialog.waitFor({ state: 'hidden', timeout: 2500 })
+      report.escape.reopen = true
     } else await close.click()
     await dialog.waitFor({ state: 'hidden' })
   }

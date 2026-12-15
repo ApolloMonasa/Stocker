@@ -87,7 +87,17 @@ export default function TushareSettings({ source, basics, locked, refresh }: {
           </div>
         )}
       </div>
-      <Button onClick={() => switchDialog(true)}>{source === 'none' ? '配置 Tushare' : '管理 Tushare'}</Button>
+      <Button
+        onClick={() => switchDialog(true)}
+        onKeyDown={(event) => {
+          // 打开动画结束前，焦点还在这个按钮上，弹窗收不到 Esc。
+          if (event.key !== 'Escape' || !open || pending) return
+          event.stopPropagation()
+          switchDialog(false)
+        }}
+      >
+        {source === 'none' ? '配置 Tushare' : '管理 Tushare'}
+      </Button>
       <Modal
         title="Tushare 数据源"
         open={open}
