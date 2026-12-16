@@ -23,8 +23,9 @@ const queryClient = new QueryClient({
 
 function ThemedApp() {
   const { mode } = useTheme()
+  // 两套配色共用组件样式，切换主题只替换 Ant Design 的变量值。
   return (
-    <ConfigProvider locale={zhCN} theme={getAntdTheme(mode)}>
+    <ConfigProvider locale={zhCN} theme={{ ...getAntdTheme(mode), cssVar: { key: 'stocker' } }}>
       <AntApp>
         <BrowserRouter>
           <App />

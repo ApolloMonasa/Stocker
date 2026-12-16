@@ -83,7 +83,7 @@ body {
   content: '';
   position: absolute;
   inset: -192px;
-  background: radial-gradient(closest-side, var(--glow) calc(100% - 384px), transparent);
+  background: radial-gradient(closest-side, var(--glow) calc(100% - var(--glow-fade, 384px)), transparent);
 }
 .glow-1 {
   width: 560px;
@@ -133,6 +133,25 @@ body::after {
   opacity: var(--noise-opacity);
   background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
   background-size: 160px 160px;
+}
+
+/* 高分屏软件渲染时，切换主题会重绘整屏噪点和多层柔光。登录页保留原纹理。
+   静止的柔光按 1/4 边长绘制再放大，中心、半径和 384px 的渐变宽度保持不变。 */
+@media (min-resolution: 1.5dppx) {
+  body:has(.ambient-glow) {
+    transition: none;
+  }
+  body:has(.ambient-glow)::after {
+    content: none;
+  }
+  .ambient-glow::before {
+    --glow-fade: 96px;
+    inset: 50% auto auto 50%;
+    width: calc(25% + var(--glow-fade));
+    height: calc(25% + var(--glow-fade));
+    transform: translate(-50%, -50%) scale(4);
+    will-change: transform;
+  }
 }
 
 /* ---------- 通用玻璃面板 ---------- */

@@ -131,7 +131,12 @@ try {
       for (const event of list.getEntries()) {
         if (event.name !== 'click') continue
         const sample = window.clickTimes.findLast(s => Math.abs(s.start - event.startTime) < 1)
-        if (sample) sample.paint = event.duration
+        if (sample) {
+          // 保留浏览器报告的完整点击耗时，另记排队和事件处理时间，便于定位慢点击。
+          sample.paint = event.duration
+          sample.inputDelay = Math.round(event.processingStart - event.startTime)
+          sample.processing = Math.round(event.processingEnd - event.processingStart)
+        }
       }
     }).observe({ type: 'event', durationThreshold: 16 })
     return { width: innerWidth, height: innerHeight, scale: devicePixelRatio }
@@ -177,8 +182,11 @@ try {
   const clicks = await page.evaluate(() => window.clickTimes)
   for (const sample of report.samples) {
     const click = clicks[sample.count]
-    if (click.paint != null) sample.paint = click.paint
-    else sample.frame = click.frame
+    if (click.paint != null) {
+      sample.paint = click.paint
+      sample.inputDelay = click.inputDelay
+      sample.processing = click.processing
+    } else sample.frame = click.frame
     assert(Number.isFinite(sample.paint ?? sample.frame), '没有收到点击的画面反馈')
     delete sample.count
   }
