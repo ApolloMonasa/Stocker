@@ -65,8 +65,49 @@ export async function checkRecommendations(executablePath, profile) {
     await select(page.locator('#recommendation-week'), oldest.decision_date)
     await checkList('历史样本', -66)
     assert(page.url().includes(oldest.week))
-    await page.reload()
-    await checkList('历史样本', -66)
+    // 刷新后名单可能先于策略定义到达，此时不能把低波动指标当成多因子分数导出。
+    const exportButton = page.getByRole('button', { name: /导出 CSV/ })
+    await app.evaluate(({ BrowserWindow }) => {
+      const requests = BrowserWindow.getAllWindows()[0].webContents.session.webRequest
+      globalThis.strategyRequests = []
+      requests.onBeforeRequest((request, resume) => {
+        if (new URL(request.url).pathname === '/api/v1/strategies') globalThis.strategyRequests.push(resume)
+        else resume({})
+      })
+    })
+    try {
+      await page.reload()
+      await checkList('历史样本', -66)
+      assert(await app.evaluate(() => globalThis.strategyRequests.length > 0))
+      assert(await exportButton.isDisabled(), '策略定义未到达时应禁用导出')
+      assert.equal(await page.getByRole('columnheader', { name: /综合分/ }).count(), 0)
+    } finally {
+      await app.evaluate(({ BrowserWindow }) => {
+        BrowserWindow.getAllWindows()[0].webContents.session.webRequest.onBeforeRequest(null)
+        for (const resume of globalThis.strategyRequests) resume({})
+        delete globalThis.strategyRequests
+      })
+    }
+    const csvPath = path.join(profile, 'history.csv')
+    await app.evaluate(({ BrowserWindow }, file) => {
+      const session = BrowserWindow.getAllWindows()[0].webContents.session
+      globalThis.historyExport = new Promise(resolve => {
+        const timer = setTimeout(() => resolve('timeout'), 30_000)
+        session.once('will-download', (_, item) => {
+          item.setSavePath(file)
+          item.once('done', (_, state) => {
+            clearTimeout(timer)
+            resolve({ name: item.getFilename(), state })
+          })
+        })
+      })
+    }, csvPath)
+    await exportButton.click()
+    const csv = await app.evaluate(() => globalThis.historyExport)
+    assert.deepEqual(csv, { name: 'stocker-' + oldest.week + '.csv', state: 'completed' })
+    const [header, row] = (await fs.readFile(csvPath, 'utf8')).trim().split(/\r?\n/)
+    assert.equal(header, '代码,名称,行业,排名,推荐价,近1周%,近1月%,至今%,60日波动率,20日涨幅,60日涨幅')
+    assert.equal(row, 'HIST,历史样本,,1,10.00,,,,16.091,0.000,-2.350')
     await page.getByRole('button', { name: '回到最新' }).click()
     await visible(latest)
     await checkList('验收样本', -3)
@@ -74,6 +115,7 @@ export async function checkRecommendations(executablePath, profile) {
       platform: process.platform, arch: process.arch, version: await app.evaluate(({ app }) => app.getVersion()),
       week: first.week, decisionDate: sampleDate(-3), buyDate: sampleDate(0), reused: true,
       historyCount: history.weeks.length, oldest: oldest.decision_date, reloaded: true, returnedToLatest: true,
+      historyExport: csv.name,
     }
   } finally {
     await app.close()

@@ -101,7 +101,7 @@ func seed(profile, pgCtl string) (err error) {
 			FROM strategies CROSS JOIN past WHERE code='low_vol'
 			RETURNING id,strategy_id,week
 		)
-		INSERT INTO recommendations(run_id,strategy_id,week,stock_code,score,price_at_rec)
-			SELECT id,strategy_id,week,'HIST',1,10 FROM runs;`)
+		INSERT INTO recommendations(run_id,strategy_id,week,stock_code,score,price_at_rec,factors)
+			SELECT id,strategy_id,week,'HIST',1,10,'{"rank":1,"vol60":16.091,"ret20":0,"ret60":-2.35}' FROM runs;`)
 	return err
 }

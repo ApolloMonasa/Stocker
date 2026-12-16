@@ -62,7 +62,13 @@ export async function fetchRecommendations(week?: string, strategy?: string): Pr
   const params: Record<string, string> = {}
   if (week) params.week = week
   if (strategy) params.strategy = strategy
-  return (await api.get<RecommendationsResponse>('/recommendations', { params })).data
+  const data = (await api.get<RecommendationsResponse>('/recommendations', { params })).data
+  // proto3 会省略零分。只还原已返回的指标，缺少的指标和未到期的收益仍留空。
+  for (const rec of data.recommendations ?? []) {
+    rec.score ??= 0
+    for (const factor of rec.factors ?? []) factor.score ??= 0
+  }
+  return data
 }
 
 // 绩效按策略统计；strategy 为空时后端取 multi_factor

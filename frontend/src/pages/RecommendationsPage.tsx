@@ -67,8 +67,9 @@ export default function RecommendationsPage() {
   const strategies = useStrategies()
   const setup = useOutletContext<DataStatus | undefined>()
   const needsToken = setup?.token_source === 'none'
-  // 当前策略的定义；注册表还没返回、或本地库里没有这个策略时为 undefined（按多因子口径展示）
+  // 刷新历史周次时名单可能先返回。策略定义到齐前只显示通用列，避免误用多因子口径。
   const def: StrategyInfo | undefined = strategies.byCode(strategy)
+  const missingStrategy = !def && !strategies.isFetching
   const isPick = isPickStrategy(def)
   const primary = def?.metrics?.find((m) => m.key === def.primary)
 
@@ -169,6 +170,7 @@ export default function RecommendationsPage() {
           },
         }
       : {
+          hidden: !def,
           title: def?.category === 'ml' ? '上涨概率' : '综合分',
           dataIndex: 'score',
           width: 140,
@@ -216,7 +218,7 @@ export default function RecommendationsPage() {
       title: '指标',
       width: 70,
       render: (_, r) => (
-        <Button type="link" size="small" onClick={() => setDrawerStock(r)}>
+        <Button type="link" size="small" disabled={!def} onClick={() => setDrawerStock(r)}>
           明细
         </Button>
       ),
@@ -357,8 +359,8 @@ export default function RecommendationsPage() {
               <Button
                 size="small"
                 icon={<ReloadOutlined />}
-                onClick={() => Promise.all([recQuery.refetch(), perfQuery.refetch()])}
-                loading={recQuery.isFetching || perfQuery.isFetching}
+                onClick={() => Promise.all([recQuery.refetch(), perfQuery.refetch(), !def && strategies.refetch()])}
+                loading={recQuery.isFetching || perfQuery.isFetching || (!def && strategies.isFetching)}
               >
                 刷新
               </Button>
@@ -367,7 +369,8 @@ export default function RecommendationsPage() {
                 type="primary"
                 ghost
                 icon={<DownloadOutlined />}
-                disabled={recs.length === 0}
+                disabled={!def || recs.length === 0}
+                loading={!def && strategies.isFetching && recs.length > 0}
                 onClick={() =>
                   exportRecommendationsCSV(currentWeek, recs, factorCols, isPick ? '排名' : undefined, isPick)
                 }
@@ -377,11 +380,11 @@ export default function RecommendationsPage() {
             </Space>
           }
         >
-          {(recQuery.isError || perfQuery.isError) && (
+          {(recQuery.isError || perfQuery.isError || missingStrategy) && (
             <Alert
               type="warning"
               showIcon
-              message={`${[recQuery.isError && '推荐名单', perfQuery.isError && '周次与历史胜率'].filter(Boolean).join('、')}未能更新，请重试刷新`}
+              message={`${[recQuery.isError && '推荐名单', perfQuery.isError && '周次与历史胜率', missingStrategy && '策略指标'].filter(Boolean).join('、')}未能更新，请重试刷新`}
             />
           )}
           <Table<Recommendation>
