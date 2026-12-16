@@ -1,7 +1,7 @@
 // strategy 服务：多因子打分、周度推荐生成、绩效跟踪与回测。
 //
 // 常驻模式：go run ./cmd/strategy（gRPC :9092 + 交易日收盘后的推荐 cron（按周末 / 月末判断）+ 绩效跟踪 cron）
-// 一次性模式：go run ./cmd/strategy -run（立即生成本周推荐，跑完退出，测试用）
+// 一次性模式：go run ./cmd/strategy -run（运行选股策略，周度策略在本周未就绪时回到上周）
 package main
 
 import (
@@ -60,7 +60,7 @@ func main() {
 			log.Fatalf("运行失败: %v", err)
 		}
 		log.Printf("完成: week=%s 推荐=%d 只 (run_id=%d, data_date=%s) %s",
-			res.Week, res.Recommended, res.RunID, res.DataDate, res.Skipped)
+			res.Week, res.Recommended, res.RunID, res.DataDate, res.Skipped+res.Note)
 		return
 	}
 

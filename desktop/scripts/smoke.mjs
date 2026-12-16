@@ -89,6 +89,10 @@ function seedBacktest(userData) {
 }
 
 const userData = await fs.mkdtemp(path.join(os.tmpdir(), 'stocker-smoke-'))
+// 任何时区和运行时刻都只用隔离库中的固定样本。
+for (const key of ['DAILY_SYNC_CRON', 'BASICS_SYNC_CRON', 'FINANCIAL_SYNC_CRON', 'STRATEGY_RUN_CRON', 'TRACK_CRON']) {
+  process.env[key] = '0 0 31 2 *'
+}
 try {
   // 第一次启动：全新数据目录，走 initdb 建库
   const first = await run('first', userData)
@@ -114,7 +118,18 @@ try {
   assert(report.username && again.report.username === report.username, '重启后应恢复首次登录的同一账号')
   assert(existsSync(path.join(userData, 'pgdata', 'PG_VERSION')), '数据目录应保持可用')
   assert(again.report.reconnectBacktest === true, '重连回测验收未通过')
+  assert((again.report.consoleWarnings ?? []).length === 0, '二次启动控制台有报错')
   assert(again.leftovers.length === 0, `二次退出后有遗留进程：\n${again.leftovers.join('\n')}`)
+
+  if (args.includes('--recommendations')) {
+    assert(appArg, '推荐验收需要指定 --app')
+    const { checkRecommendations } = await import('./check-recommendations.mjs')
+    const result = await checkRecommendations(path.resolve(DESKTOP_DIR, appArg), userData)
+    log('推荐验收通过', result)
+    assert(!existsSync(path.join(userData, 'pgdata', 'postmaster.pid')), '推荐验收后数据库未退出')
+    assert(!existsSync(path.join(userData, 'run', 'services.json')), '推荐验收后服务未退出')
+    await fs.writeFile(path.join(userData, 'recommendations.json'), JSON.stringify(result, null, 2) + '\n')
+  }
 
   log('全部通过；截图与报告：', path.join(userData, 'smoke-first.json'))
   if (process.env.STOCKER_SMOKE_EVIDENCE_DIR) {
@@ -124,6 +139,9 @@ try {
     if (existsSync(loginScreenshot)) await fs.copyFile(loginScreenshot, path.join(evidence, 'login.png'))
     for (const label of ['first', 'second']) {
       await fs.copyFile(path.join(userData, `smoke-${label}.json`), path.join(evidence, `${label}.json`))
+    }
+    if (args.includes('--recommendations')) {
+      await fs.copyFile(path.join(userData, 'recommendations.json'), path.join(evidence, 'recommendations.json'))
     }
   }
   if (!keep) await fs.rm(userData, { recursive: true, force: true })

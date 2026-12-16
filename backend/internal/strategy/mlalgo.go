@@ -252,8 +252,12 @@ func parseMLHyper(raw json.RawMessage) mlHyperParams {
 func (s *Server) RunMLStrategy(ctx context.Context, algo, week, dataDate string, rawParams json.RawMessage) ([]Candidate, *mlTrainMeta, error) {
 	params := defaultMFParams(rawParams)
 	hyper := parseMLHyper(rawParams)
-	// 训练窗口：2.5 年截面 + 60 日因子/池过滤缓冲
-	beg := time.Now().AddDate(-2, -6, 0).AddDate(0, 0, -400).Format("2006-01-02")
+	// 训练窗口随决策日固定，补算上周时也使用当时的 2.5 年截面和因子缓冲期。
+	decision, err := time.ParseInLocation(time.DateOnly, dataDate, shanghai)
+	if err != nil {
+		return nil, nil, fmt.Errorf("选股日期无效: %w", err)
+	}
+	beg := decision.AddDate(-2, -6, 0).AddDate(0, 0, -400).Format(time.DateOnly)
 	series, reports, err := s.loadSeriesRange(ctx, beg, dataDate)
 	if err != nil {
 		return nil, nil, fmt.Errorf("load series: %w", err)

@@ -164,13 +164,30 @@ const dataReadyRatio = 0.9
 // 不到之前几天最大值的 90%，就当同步还没完成，再往前找一天——同步进行到一半时也不会拿半截行情去选股。
 func (s *Server) latestDataDate(ctx context.Context) (string, error) {
 	today := s.now().In(shanghai).Format(time.DateOnly)
+	date, err := s.recentReadyDate(ctx, today)
+	if err != nil || date != "" {
+		return date, err
+	}
+	// 最近 30 天没有日线（很久没同步的库）：退回库里最新的一天
+	var last string
+	if err := s.DB.WithContext(ctx).Model(&database.DailyBar{}).Where("trade_date <= ?", today).Select("COALESCE(MAX(trade_date), '')").Scan(&last).Error; err != nil {
+		return "", err
+	}
+	if last == "" {
+		return "", fmt.Errorf("日线行情为空（先回填日线）")
+	}
+	return last, nil
+}
+
+// 补上周名单时也要独立检查上周收盘覆盖率，不能用本周已经到齐的日线代替。
+func (s *Server) recentReadyDate(ctx context.Context, through string) (string, error) {
 	var rows []struct {
 		TradeDate string
 		N         int64
 	}
 	if err := s.DB.WithContext(ctx).Model(&database.DailyBar{}).
 		Select("trade_date, COUNT(*) AS n").
-		Where("trade_date >= ? AND trade_date <= ?", dateMinusDays(today, 30), today).
+		Where("trade_date >= ? AND trade_date <= ?", dateMinusDays(through, 30), through).
 		Group("trade_date").Order("trade_date DESC").Scan(&rows).Error; err != nil {
 		return "", err
 	}
@@ -185,15 +202,7 @@ func (s *Server) latestDataDate(ctx context.Context) (string, error) {
 			return r.TradeDate, nil
 		}
 	}
-	// 最近 30 天没有日线（很久没同步的库）：退回库里最新的一天
-	var last string
-	if err := s.DB.WithContext(ctx).Model(&database.DailyBar{}).Where("trade_date <= ?", today).Select("COALESCE(MAX(trade_date), '')").Scan(&last).Error; err != nil {
-		return "", err
-	}
-	if last == "" {
-		return "", fmt.Errorf("日线行情为空（先回填日线）")
-	}
-	return last, nil
+	return "", nil
 }
 
 // weekOf 日期所在的 ISO 周（2026-W49）。
@@ -224,7 +233,7 @@ func (d weeklyDecision) waitReason(dataDate string) string {
 	case d.date == "":
 		return "本周休市，本周没有周度推荐"
 	case !d.closed:
-		return fmt.Sprintf("请等本周最后一个交易日（%s）收盘行情到齐后再生成推荐", d.date)
+		return fmt.Sprintf("本周最后一个交易日（%s）尚未收盘", d.date)
 	case dataDate != d.date:
 		return fmt.Sprintf("本周最后一个交易日（%s）的收盘行情尚未到齐，当前日线截至 %s", d.date, dataDate)
 	default:
@@ -263,7 +272,7 @@ func (s *Server) RunStrategyInternal(ctx context.Context, strategyCode string) (
 			return nil, err
 		}
 		if reason := decision.waitReason(dataDate); reason != "" {
-			return &RunResult{Week: decision.week, DataDate: dataDate, Skipped: reason}, nil
+			return s.runPreviousWeek(ctx, &st, decision, dataDate, reason)
 		}
 	}
 	db := s.DB.WithContext(ctx)
@@ -281,11 +290,73 @@ func (s *Server) RunStrategyInternal(ctx context.Context, strategyCode string) (
 			Skipped: fmt.Sprintf("%s 为月度调仓策略，只在每月最后一个交易日生成（下次：%s）", st.Name, s.nextMonthEndDate(ctx, dataDate))}, nil
 	}
 
+	return s.generateList(ctx, &st, dataDate)
+}
+
+// 手动运行和初始化可以补上周，定时任务仍只发布本期。上周缺行情时不能继续向前借用更早的收盘价。
+func (s *Server) runPreviousWeek(ctx context.Context, st *database.Strategy, current weeklyDecision, latest, reason string) (*RunResult, error) {
+	today, _ := time.ParseInLocation(time.DateOnly, current.today, shanghai)
+	date, err := s.weeklyDecisionDate(ctx, today.AddDate(0, 0, -7))
+	if err != nil {
+		return nil, err
+	}
+	skip := func(msg string) (*RunResult, error) {
+		return &RunResult{Week: current.week, DataDate: latest, Skipped: reason + "。" + msg}, nil
+	}
+	if date == "" {
+		return skip("上周没有交易日，无法补算")
+	}
+	// 日历没同步时 weeklyDecisionDate 会按工作日推测周五。未确认的日期不能发布正式历史。
+	var open int64
+	if err := s.DB.WithContext(ctx).Model(&database.TradeCalendar{}).Where("date = ? AND is_open", date).Count(&open).Error; err != nil {
+		return nil, err
+	}
+	if open == 0 {
+		return skip("上周的交易日历尚未同步，请先同步指数与日历")
+	}
+	week := weekOf(date)
+	result, err := existingList(s.DB.WithContext(ctx), st, week, date)
+	if err != nil {
+		return nil, err
+	}
+	if result == nil {
+		ready, err := s.recentReadyDate(ctx, date)
+		if err != nil {
+			return nil, err
+		}
+		if ready != date {
+			return skip(fmt.Sprintf("上周 %s 的收盘行情尚未到齐，请先同步股票日线", date))
+		}
+		result, err = s.generateList(ctx, st, date)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if result.Skipped != "" {
+		result.Skipped = fmt.Sprintf("%s。已沿用上周 %s 收盘的名单（%d 只）", reason, date, result.Recommended)
+		return result, nil
+	}
+	note := fmt.Sprintf("已按上周 %s 收盘行情补算，推荐 %d 只", date, result.Recommended)
+	if result.Note != "" {
+		note += "。" + result.Note
+	}
+	// 补算时买入基准日可能已经过去，直接沿用每日跟踪的收益口径。
+	if result.Recommended > 0 && latest > date {
+		if _, err := s.TrackRecommendationsNow(ctx); err != nil {
+			s.Log.Warn("track backfilled recommendations", "run_id", result.RunID, "error", err)
+			note += "。收益待下次跟踪更新"
+		}
+	}
+	result.Note = note
+	return result, nil
+}
+
+func (s *Server) generateList(ctx context.Context, st *database.Strategy, dataDate string) (*RunResult, error) {
 	series, reports, err := s.loadSeriesForRun(ctx, st.Code, dataDate)
 	if err != nil {
 		return nil, err
 	}
-	return s.runStockStrategy(ctx, &st, StockStrategyByCode(st.Code), series, reports, dataDate, week)
+	return s.runStockStrategy(ctx, st, StockStrategyByCode(st.Code), series, reports, dataDate, weekOf(dataDate))
 }
 
 // loadSeriesForRun 按策略决定是否加载开高低量：技术面策略需要，其余只取收盘价与成交额。

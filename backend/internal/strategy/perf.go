@@ -16,6 +16,7 @@ type PerformanceSummary struct {
 
 type WeekPerf struct {
 	Week         string
+	DecisionDate string
 	Total        int
 	Tracked      int
 	AvgRetWeek   float64
@@ -34,72 +35,42 @@ func (s *Server) GetPerformanceSummaryNow(ctx context.Context, strategyCode stri
 	if err := s.DB.WithContext(ctx).Where("code = ?", strategyCode).First(&st).Error; err != nil {
 		return nil, err
 	}
-	var recs []database.Recommendation
-	q := s.visibleRecommendations(ctx, &st)
-	if err := q.Order("week DESC").Find(&recs).Error; err != nil {
+	// 全部历史周次都可选，只取按周汇总用到的字段，避免加载每只股票的因子明细。
+	var rows []struct {
+		Week, DecisionDate string
+		Ret1W              *float64 `gorm:"column:ret_1w"`
+		Ret1M              *float64 `gorm:"column:ret_1m"`
+	}
+	if err := s.visibleRecommendations(ctx, &st).
+		Select("week, p.decision_date, ret_1w, ret_1m").
+		Order("week DESC, stock_code ASC").Scan(&rows).Error; err != nil {
 		return nil, err
 	}
 
-	byWeek := make(map[string]*WeekPerf)
-	var order []string
-	for _, r := range recs {
-		w, ok := byWeek[r.Week]
-		if !ok {
-			w = &WeekPerf{Week: r.Week}
-			byWeek[r.Week] = w
-			order = append(order, r.Week)
-		}
-		w.Total++
-		if r.Ret1W != nil {
-			w.Tracked++
-			w.AvgRetWeek += *r.Ret1W
-			if *r.Ret1W > 0 {
-				w.WinRateWeek++
-			}
-		}
-		if r.Ret1M != nil {
-			w.AvgRetMonth += *r.Ret1M
-			if *r.Ret1M > 0 {
-				w.WinRateMonth++
-			}
-		}
-	}
-
-	sum := newStats()
 	out := &PerformanceSummary{}
-	for _, wk := range order {
-		w := byWeek[wk]
-		if w.Tracked > 0 {
-			w.AvgRetWeek /= float64(w.Tracked)
-			w.WinRateWeek /= float64(w.Tracked)
-		} else {
-			w.AvgRetWeek, w.WinRateWeek = math.NaN(), math.NaN()
-		}
-		if cnt := countRet1M(recs, wk); cnt > 0 {
-			w.AvgRetMonth /= float64(cnt)
-			w.WinRateMonth /= float64(cnt)
-		} else {
-			w.AvgRetMonth, w.WinRateMonth = math.NaN(), math.NaN()
-		}
-		out.Weeks = append(out.Weeks, *w)
-		for _, r := range recs {
-			if r.Week == wk && r.Ret1W != nil {
-				sum.add(*r.Ret1W)
+	var overall retStats
+	for len(rows) > 0 {
+		w := WeekPerf{Week: rows[0].Week, DecisionDate: rows[0].DecisionDate}
+		var weekly, monthly retStats
+		for len(rows) > 0 && rows[0].Week == w.Week {
+			r := rows[0]
+			rows = rows[1:]
+			w.Total++
+			if r.Ret1W != nil {
+				weekly.add(*r.Ret1W)
+				overall.add(*r.Ret1W)
+			}
+			if r.Ret1M != nil {
+				monthly.add(*r.Ret1M)
 			}
 		}
+		w.Tracked = weekly.total
+		w.AvgRetWeek, w.WinRateWeek = weekly.result()
+		w.AvgRetMonth, w.WinRateMonth = monthly.result()
+		out.Weeks = append(out.Weeks, w)
 	}
-	out.OverallAvgRetWeek, out.OverallWinRateWeek = sum.result()
+	out.OverallAvgRetWeek, out.OverallWinRateWeek = overall.result()
 	return out, nil
-}
-
-func countRet1M(recs []database.Recommendation, week string) int {
-	n := 0
-	for _, r := range recs {
-		if r.Week == week && r.Ret1M != nil {
-			n++
-		}
-	}
-	return n
 }
 
 type retStats struct {
@@ -107,8 +78,6 @@ type retStats struct {
 	win   int
 	total int
 }
-
-func newStats() *retStats { return &retStats{} }
 
 func (s *retStats) add(v float64) {
 	s.sum += v

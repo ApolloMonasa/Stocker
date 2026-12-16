@@ -70,13 +70,14 @@ func (s *Server) visibleRecommendations(ctx context.Context, st *database.Strate
 	if now.Hour() < 15 {
 		cutoff = now.AddDate(0, 0, -1)
 	}
-	periods := db.Table("recommendation_periods p").Select("1").
-		Where("p.run_id = recommendations.run_id AND p.week = recommendations.week AND p.strategy_id = recommendations.strategy_id").
-		Where("p.decision_date <= ?", cutoff.Format(time.DateOnly))
+	// 每次成功运行只对应一个周期。列表和历史选择器共用这里的实际决策日。
+	q := db.Model(&database.Recommendation{}).
+		Joins("JOIN recommendation_periods p USING (run_id, strategy_id, week)").
+		Where("strategy_id = ? AND p.decision_date <= ?", st.ID, cutoff.Format(time.DateOnly))
 	if st.Rebalance != RebalanceMonthly {
-		periods = periods.Where("p.final_week_day")
+		q = q.Where("p.final_week_day")
 	}
-	return db.Model(&database.Recommendation{}).Where("strategy_id = ? AND EXISTS (?)", st.ID, periods).Session(&gorm.Session{})
+	return q.Session(&gorm.Session{})
 }
 
 // GetRecommendations 查询推荐（week 空 = 最新一期）。
@@ -101,8 +102,12 @@ func (s *Server) GetRecommendations(ctx context.Context, req *pb.GetRecommendati
 		}
 	}
 
-	var recs []database.Recommendation
+	var recs []struct {
+		database.Recommendation
+		DecisionDate, BuyDate string
+	}
 	if err := q.Where("week = ?", week).
+		Select("recommendations.*, p.decision_date, COALESCE(p.buy_date, '') AS buy_date").
 		Order("score DESC, stock_code ASC").Find(&recs).Error; err != nil {
 		return nil, status.Errorf(codes.Internal, "%v", err)
 	}
@@ -123,15 +128,18 @@ func (s *Server) GetRecommendations(ctx context.Context, req *pb.GetRecommendati
 
 	out := &pb.GetRecommendationsResponse{Week: week}
 	if len(recs) > 0 {
-		// 行情日期取自这份名单对应的运行记录；开盘基准与 TrackRecommendationsNow 同口径。
-		var dates struct{ DecisionDate, BuyDate string }
-		err := s.DB.WithContext(ctx).Raw(`
-			SELECT decision_date, COALESCE(buy_date, '') AS buy_date
-            FROM recommendation_periods WHERE run_id = ?`, recs[0].RunID).Scan(&dates).Error
-		if err != nil {
-			return nil, status.Errorf(codes.Internal, "%v", err)
+		out.DecisionDate, out.BuyDate = recs[0].DecisionDate, recs[0].BuyDate
+		if st.Rebalance != RebalanceMonthly {
+			now := s.now().In(shanghai)
+			switch week {
+			case weekOf(now.Format(time.DateOnly)):
+				out.WeekRelation = "current"
+			case weekOf(now.AddDate(0, 0, -7).Format(time.DateOnly)):
+				out.WeekRelation = "previous"
+			default:
+				out.WeekRelation = "older"
+			}
 		}
-		out.DecisionDate, out.BuyDate = dates.DecisionDate, dates.BuyDate
 	}
 	for _, r := range recs {
 		item := &pb.Recommendation{
@@ -221,7 +229,7 @@ func (s *Server) GetPerformanceSummary(ctx context.Context, req *pb.GetPerforman
 	}
 	for _, w := range sum.Weeks {
 		out.Weeks = append(out.Weeks, &pb.WeekPerformance{
-			Week: w.Week, Total: int32(w.Total), Tracked: int32(w.Tracked),
+			Week: w.Week, DecisionDate: w.DecisionDate, Total: int32(w.Total), Tracked: int32(w.Tracked),
 			AvgRetWeek: san(w.AvgRetWeek), WinRateWeek: san(w.WinRateWeek),
 			AvgRetMonth: san(w.AvgRetMonth), WinRateMonth: san(w.WinRateMonth),
 		})

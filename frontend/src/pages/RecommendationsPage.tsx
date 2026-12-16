@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Alert, Button, Card, Col, Drawer, Empty, Progress, Row, Select, Space, Statistic, Table, Tag, Typography } from 'antd'
+import { Alert, App, Button, Card, Col, Drawer, Empty, Progress, Row, Select, Space, Statistic, Table, Tag, Typography } from 'antd'
 import { DownloadOutlined, ReloadOutlined } from '@ant-design/icons'
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ColumnsType } from 'antd/es/table'
 import { Link, useOutletContext, useSearchParams } from 'react-router-dom'
-import type { DataStatus } from '../api/setup'
+import { actionError, type DataStatus } from '../api/setup'
 import {
   fetchPerformance,
   fetchRecommendations,
+  triggerRunStrategy,
 } from '../api/client'
 import RiskNote from '../components/RiskNote'
 import { basicsProgressText, isPickStrategy, useStrategies } from '../api/strategies'
@@ -17,6 +18,12 @@ import { fmtMetric, fmtPct, fmtPrice, pctColor } from '../utils/format'
 import PortfolioOptimizer from '../components/PortfolioOptimizer'
 
 const LAST_STRATEGY_KEY = 'stocker-last-strategy'
+
+const WEEK_LABEL = {
+  current: '本周',
+  previous: '本周暂无名单，已显示上周',
+  older: '本周和上周暂无名单，已显示历史记录',
+}
 
 const REBALANCE_LABEL: Record<string, string> = {
   weekly: '每周调仓',
@@ -32,16 +39,28 @@ function factorMap(r: Recommendation): Record<string, number> {
 }
 
 export default function RecommendationsPage() {
+  const { message } = App.useApp()
+  const queryClient = useQueryClient()
   // 从初始化结果进入时直接打开那次生成的名单，不覆盖用户通常在首页选的策略。
   const [params, setParams] = useSearchParams()
   const fromSetup = params.get('from') === 'initialization'
-  const setupWeek = params.get('week') || ''
-  const [week, setWeek] = useState<string | undefined>(
-    fromSetup && /^\d{4}-W\d{2}$/.test(setupWeek) ? setupWeek : undefined,
+  const requestedWeek = params.get('week') || ''
+  const week = /^\d{4}-W\d{2}$/.test(requestedWeek) ? requestedWeek : undefined
+  const [strategy, setStrategy] = useState<string>(() =>
+    fromSetup ? 'multi_factor' : (week && params.get('strategy')) || localStorage.getItem(LAST_STRATEGY_KEY) || 'multi_factor',
   )
-  const [strategy, setStrategy] = useState<string>(
-    () => fromSetup ? 'multi_factor' : localStorage.getItem(LAST_STRATEGY_KEY) || 'multi_factor',
-  )
+  // 固定策略和周次。即使其他标签页切换过策略，看完个股后返回也能看到原名单。
+  const setWeek = (next?: string) => {
+    const search = new URLSearchParams(params)
+    if (next) {
+      search.set('week', next)
+      if (!fromSetup) search.set('strategy', strategy)
+    } else {
+      search.delete('week')
+      search.delete('strategy')
+    }
+    setParams(search, { replace: true })
+  }
   const [drawerStock, setDrawerStock] = useState<Recommendation | null>(null)
   const [selectedCodes, setSelectedCodes] = useState<string[]>([])
 
@@ -56,18 +75,54 @@ export default function RecommendationsPage() {
   const recQuery = useQuery({
     queryKey: ['recommendations', week, strategy],
     queryFn: () => fetchRecommendations(week, strategy),
+    refetchInterval: week ? false : 60_000,
   })
   // 历史周胜率按策略统计（不同策略的推荐各自独立）
-  const perfQuery = useQuery({ queryKey: ['performance', strategy], queryFn: () => fetchPerformance(strategy) })
+  const perfQuery = useQuery({
+    queryKey: ['performance', strategy],
+    queryFn: () => fetchPerformance(strategy),
+    refetchInterval: week ? false : 60_000,
+  })
 
   const recs = useMemo(() => recQuery.data?.recommendations ?? [], [recQuery.data])
   const currentWeek = recQuery.data?.week ?? week ?? '—'
   const weeks = perfQuery.data?.weeks ?? []
+  const relation = recQuery.data?.week_relation
+  const canRun = !week && def?.rebalance === 'weekly' && relation !== 'current' && setup?.bars_date &&
+    (!def.needs_basics || def.basics_ready) && recQuery.isSuccess
+  const run = useMutation({
+    mutationFn: (code: string) => triggerRunStrategy(code),
+    onSuccess: async (result, code) => {
+      if (result.recommended) {
+        const detail = result.message || `${result.week} 推荐 ${result.recommended} 只`
+        message.success(`${strategies.nameOf(code)} · ${detail}`)
+      }
+      await Promise.all(['recommendations', 'performance', 'strategies', 'runs'].map(
+        key => queryClient.invalidateQueries({ queryKey: [key] }),
+      ))
+    },
+    onError: (error) => { message.error(actionError(error)) },
+  })
+  const pendingReason = canRun && run.isSuccess && run.variables === strategy && !run.data.recommended
+    ? run.data.message || '本期暂无符合条件的股票。'
+    : ''
+
+  function emptyDescription() {
+    if (recQuery.isLoading) return '正在读取推荐…'
+    if (recQuery.isError) return '暂时无法读取推荐，请重试刷新。'
+    if (week) return `${week} 没有正式推荐，请切换历史周次或回到最新。`
+    if (setup && !setup.bars_date) return <>还没有股票日线，请先在<Link to="/status">运行状态</Link>初始化数据。</>
+    if (def?.needs_basics && !def.basics_ready) return '该策略需要每日指标，请查看上方说明。'
+    if (def?.rebalance === 'monthly') return <>月度策略在每月最后一个交易日收盘后选股，可前往<Link to="/status">运行状态</Link>运行策略。</>
+    if (pendingReason) return '暂无推荐。'
+    return '暂无推荐。点击「运行策略」，本周收盘行情未到齐时会尝试补算上周的名单。'
+  }
 
   // 切策略/周次后勾选失效（不同策略的推荐池不同）
   useEffect(() => {
     setSelectedCodes([])
-  }, [strategy, week])
+    setDrawerStock(null)
+  }, [strategy, week, currentWeek])
 
   // 本期统计
   const tracked = recs.filter((r) => r.tracked)
@@ -178,12 +233,12 @@ export default function RecommendationsPage() {
           <Space wrap size="middle" style={{ marginBottom: 12 }}>
             <span>策略：</span>
             <Select<string>
+              aria-label="选股策略"
               value={strategy}
               onChange={(next) => {
-                if (fromSetup) setParams({}, { replace: true })
+                if (fromSetup || week) setParams({}, { replace: true })
                 localStorage.setItem(LAST_STRATEGY_KEY, next)
                 setStrategy(next)
-                setWeek(undefined)
               }}
               showSearch
               optionFilterProp="label"
@@ -202,6 +257,41 @@ export default function RecommendationsPage() {
               </Typography.Text>
             )}
           </Space>
+          <Space wrap style={{ display: 'flex', marginBottom: 12 }}>
+            <label htmlFor="recommendation-week">历史周次</label>
+            <Select<string>
+              id="recommendation-week"
+              value={week ?? 'latest'}
+              showSearch
+              optionFilterProp="label"
+              style={{ width: 250 }}
+              loading={perfQuery.isFetching}
+              onChange={(value) => setWeek(value === 'latest' ? undefined : value)}
+              options={[
+                { value: 'latest', label: '自动跟随最新一期' },
+                ...weeks.map(w => ({
+                  value: w.week,
+                  label: w.decision_date ? `${w.week} · ${w.decision_date} 收盘` : w.week,
+                })),
+              ]}
+              notFoundContent="没有匹配的历史名单"
+            />
+            {week ? (
+              <Button type="link" size="small" onClick={() => setWeek()}>回到最新</Button>
+            ) : recs.length > 0 && (
+              <Typography.Text type="secondary">
+                {relation ? WEEK_LABEL[relation] : '最新一期'} {currentWeek}
+              </Typography.Text>
+            )}
+            {canRun && (
+              <Button type="primary" ghost loading={run.isPending} disabled={setup.syncing}
+                onClick={() => run.mutate(strategy)}>运行策略</Button>
+            )}
+          </Space>
+          {pendingReason && (
+            <Alert type="info" showIcon style={{ marginBottom: 12 }}
+              message={<>{pendingReason} <Link to="/status">查看运行状态</Link></>} />
+          )}
           <RiskNote risk={def?.risk} />
           {/* 依赖每日指标的策略：数据没到位、或历史决策日还没补齐时说明进度（补齐后不再打扰） */}
           {def?.needs_basics && (!def.basics_ready || (strategies.basics?.candidates ?? 0) > (strategies.basics?.have ?? 0)) && (
@@ -220,8 +310,8 @@ export default function RecommendationsPage() {
                 <Link to={needsToken ? '/status?setup=tushare' : '/status'}>{needsToken ? '配置 Tushare' : '查看运行状态'}</Link></>}
             />
           )}
-          <Row gutter={16}>
-            <Col xs={12} md={6}>
+          <Row gutter={[16, 12]}>
+            <Col xs={24} sm={12} lg={6}>
               <Space direction="vertical" size={2}>
                 <Typography.Text type="secondary">推荐周期</Typography.Text>
                 {recs.length > 0 ? (
@@ -232,17 +322,17 @@ export default function RecommendationsPage() {
                 ) : <Typography.Text>—</Typography.Text>}
               </Space>
             </Col>
-            <Col xs={12} md={6}>
+            <Col xs={12} lg={6}>
               <Statistic title="推荐数量" value={recs.length} />
             </Col>
-            <Col xs={12} md={6}>
+            <Col xs={12} lg={6}>
               <Statistic
                 title="本期平均收益（至今）"
                 value={Number.isNaN(avgRet) ? '—' : fmtPct(avgRet)}
                 valueStyle={{ color: Number.isNaN(avgRet) ? undefined : pctColor(avgRet) }}
               />
             </Col>
-            <Col xs={12} md={6}>
+            <Col xs={12} lg={6}>
               <Statistic
                 title="历史周胜率"
                 value={winRate === undefined ? '—' : `${(winRate * 100).toFixed(1)}%`}
@@ -255,7 +345,7 @@ export default function RecommendationsPage() {
       <Col span={24}>
         <Card
           title={
-            <Space>
+            <Space wrap>
               <span>推荐列表</span>
               <Typography.Text type="secondary" style={{ fontSize: 12, fontWeight: 400 }}>
                 {strategies.nameOf(strategy)}
@@ -264,21 +354,6 @@ export default function RecommendationsPage() {
           }
           extra={
             <Space>
-              <Typography.Text type="secondary">
-                {weeks.length > 0 ? '周次：' : ''}
-              </Typography.Text>
-              {weeks.slice(0, 8).map((w) => (
-                <Tag.CheckableTag
-                  key={w.week}
-                  checked={(week ?? currentWeek) === w.week}
-                  onChange={() => {
-                    if (fromSetup) setParams({ from: 'initialization', ...(week === w.week ? {} : { week: w.week }) }, { replace: true })
-                    setWeek(w.week === week && week ? undefined : w.week)
-                  }}
-                >
-                  {w.week}
-                </Tag.CheckableTag>
-              ))}
               <Button
                 size="small"
                 icon={<ReloadOutlined />}
@@ -311,6 +386,7 @@ export default function RecommendationsPage() {
           )}
           <Table<Recommendation>
             rowKey="stock_code"
+            scroll={{ x: 950 }}
             columns={columns}
             dataSource={recs}
             loading={recQuery.isLoading}
@@ -319,20 +395,7 @@ export default function RecommendationsPage() {
               onChange: (keys) => setSelectedCodes(keys as string[]),
             }}
             locale={{
-              emptyText: (
-                <Empty
-                  description={
-                    setup && !setup.bars_date
-                      ? <>还没有股票日线，请先在<Link to="/status">运行状态</Link>初始化数据。</>
-                      : def?.needs_basics && !def.basics_ready
-                      ? '该策略需要每日指标，请查看上方说明。'
-                      : def?.rebalance === 'monthly'
-                        ? '该策略按月调仓，只在每月最后一个交易日生成。可到「运行状态」页点击「运行策略」生成当期'
-                        : '暂无推荐。本周最后一个交易日的收盘行情到齐后，可在「运行状态」页运行策略'
-                  }
-                  image={Empty.PRESENTED_IMAGE_SIMPLE}
-                />
-              ),
+              emptyText: <Empty description={emptyDescription()} image={Empty.PRESENTED_IMAGE_SIMPLE} />,
             }}
             pagination={false}
             size="middle"

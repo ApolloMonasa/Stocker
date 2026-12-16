@@ -224,6 +224,9 @@ func (s *setupController) recommend(ctx context.Context, step *setupStep) {
 	}
 	step.Week = res.Week
 	step.Status, step.Message = "success", fmt.Sprintf("%s · 多因子等权 %d 只", res.Week, res.Recommended)
+	if res.Message != "" {
+		step.Message = fmt.Sprintf("%s · 多因子等权 · %s", res.Week, res.Message)
+	}
 }
 
 // 始终按确切的子任务编号等待，避免定时任务或其他账号挤掉最近记录后跑错下一步。

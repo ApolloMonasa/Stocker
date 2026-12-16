@@ -1,4 +1,4 @@
-// 仅供 smoke.mjs 使用。通过应用内嵌的 pg_ctl 启动已关闭的临时测试库，写入回测所需的少量行情。
+// 仅供 smoke.mjs 使用。通过应用内嵌的 pg_ctl 启动已关闭的临时测试库，写入回测和推荐样本。
 package main
 
 import (
@@ -80,12 +80,28 @@ func seed(profile, pgCtl string) (err error) {
 	}
 	defer conn.Close(context.Background())
 	_, err = conn.Exec(ctx, `
+		SET TIME ZONE 'Asia/Shanghai';
+		-- 日历覆盖本周五，日线有意缺本周五，在任何一天验收都应补算上周。
 		INSERT INTO trade_calendar SELECT to_char(d,'YYYY-MM-DD'), true
-			FROM generate_series(current_date-240,current_date-1,'1 day') d WHERE extract(isodow FROM d)<=5;
-		INSERT INTO stocks(code,name,list_date) VALUES ('SMOKE','验收样本','2010-01-01');
+			FROM generate_series(current_date-240,date_trunc('week',current_date)::date+4,'1 day') d
+			WHERE extract(isodow FROM d)<=5;
+		INSERT INTO stocks(code,name,list_date) VALUES
+			('SMOKE','验收样本','2010-01-01'), ('HIST','历史样本','2010-01-01');
 		INSERT INTO daily_bars(stock_code,trade_date,open,high,low,close,amount)
-			SELECT 'SMOKE',date,10,10,10,10,1e9 FROM trade_calendar;
+			SELECT 'SMOKE',date,10,11,9,10 + sin(extract(doy FROM date::date)) / 10,1e9 FROM trade_calendar
+			WHERE date::date < least(current_date,date_trunc('week',current_date)::date+4);
 		INSERT INTO index_bars(index_code,trade_date,open,high,low,close)
-			SELECT '000300',date,100,100,100,100 FROM trade_calendar;`)
+			SELECT '000300',trade_date,100,100,100,100 FROM daily_bars;
+		-- 保留九期历史名单，跨过旧版的八期显示上限。上周留给页面实际生成。
+		WITH past AS (
+			SELECT date_trunc('week',current_date)::date - 3 - 7 * n AS d FROM generate_series(1,9) n
+		), runs AS (
+			INSERT INTO strategy_runs(strategy_id,week,status,detail)
+			SELECT id,to_char(d,'IYYY-"W"IW'),'success',jsonb_build_object('data_date',to_char(d,'YYYY-MM-DD'))
+			FROM strategies CROSS JOIN past WHERE code='low_vol'
+			RETURNING id,strategy_id,week
+		)
+		INSERT INTO recommendations(run_id,strategy_id,week,stock_code,score,price_at_rec)
+			SELECT id,strategy_id,week,'HIST',1,10 FROM runs;`)
 	return err
 }

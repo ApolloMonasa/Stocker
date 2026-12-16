@@ -102,14 +102,14 @@ type listedStrategy struct {
 }
 
 func (listedStrategy) RunStrategy(context.Context, *stpb.RunStrategyRequest, ...grpc.CallOption) (*stpb.RunStrategyResponse, error) {
-	return &stpb.RunStrategyResponse{RunId: 99, Week: "2026-W50", Recommended: 10}, nil
+	return &stpb.RunStrategyResponse{RunId: 99, Week: "2026-W50", Recommended: 10, Message: "已按上周 2026-12-11 收盘行情补算，推荐 10 只"}, nil
 }
 
 func TestInitializationLinksTheGeneratedWeek(t *testing.T) {
 	s := &setupController{cl: &Clients{ST: listedStrategy{}}}
 	step := setupStep{Kind: "recommendations"}
 	s.recommend(t.Context(), &step)
-	if step.Status != "success" || step.Week != "2026-W50" || step.RunID != 99 {
+	if step.Status != "success" || step.Week != "2026-W50" || step.RunID != 99 || !strings.Contains(step.Message, "上周 2026-12-11") {
 		t.Fatal("查看推荐入口应保留策略返回的周次和编号", step)
 	}
 }

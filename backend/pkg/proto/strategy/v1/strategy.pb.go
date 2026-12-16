@@ -440,6 +440,7 @@ type GetRecommendationsResponse struct {
 	Recommendations []*Recommendation      `protobuf:"bytes,2,rep,name=recommendations,proto3" json:"recommendations,omitempty"`               // 按综合分倒序
 	DecisionDate    string                 `protobuf:"bytes,3,opt,name=decision_date,json=decisionDate,proto3" json:"decision_date,omitempty"` // 生成本期名单使用的收盘行情日期
 	BuyDate         string                 `protobuf:"bytes,4,opt,name=buy_date,json=buyDate,proto3" json:"buy_date,omitempty"`                // 绩效跟踪的开盘买入基准日
+	WeekRelation    string                 `protobuf:"bytes,5,opt,name=week_relation,json=weekRelation,proto3" json:"week_relation,omitempty"` // 周度名单相对北京时间本周的位置：current / previous / older
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -502,6 +503,13 @@ func (x *GetRecommendationsResponse) GetBuyDate() string {
 	return ""
 }
 
+func (x *GetRecommendationsResponse) GetWeekRelation() string {
+	if x != nil {
+		return x.WeekRelation
+	}
+	return ""
+}
+
 type WeekPerformance struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Week          string                 `protobuf:"bytes,1,opt,name=week,proto3" json:"week,omitempty"`
@@ -511,6 +519,7 @@ type WeekPerformance struct {
 	WinRateWeek   float64                `protobuf:"fixed64,5,opt,name=win_rate_week,json=winRateWeek,proto3" json:"win_rate_week,omitempty"` // 0~1
 	AvgRetMonth   float64                `protobuf:"fixed64,6,opt,name=avg_ret_month,json=avgRetMonth,proto3" json:"avg_ret_month,omitempty"`
 	WinRateMonth  float64                `protobuf:"fixed64,7,opt,name=win_rate_month,json=winRateMonth,proto3" json:"win_rate_month,omitempty"`
+	DecisionDate  string                 `protobuf:"bytes,8,opt,name=decision_date,json=decisionDate,proto3" json:"decision_date,omitempty"` // 历史选择器显示实际选股日，节假日可能早于周五
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -592,6 +601,13 @@ func (x *WeekPerformance) GetWinRateMonth() float64 {
 		return x.WinRateMonth
 	}
 	return 0
+}
+
+func (x *WeekPerformance) GetDecisionDate() string {
+	if x != nil {
+		return x.DecisionDate
+	}
+	return ""
 }
 
 type GetPerformanceSummaryRequest struct {
@@ -3294,12 +3310,13 @@ const file_strategy_v1_strategy_proto_rawDesc = "" +
 	"\t_ret_weekB\f\n" +
 	"\n" +
 	"_ret_monthB\x0e\n" +
-	"\f_ret_to_date\"\xb7\x01\n" +
+	"\f_ret_to_date\"\xdc\x01\n" +
 	"\x1aGetRecommendationsResponse\x12\x12\n" +
 	"\x04week\x18\x01 \x01(\tR\x04week\x12E\n" +
 	"\x0frecommendations\x18\x02 \x03(\v2\x1b.strategy.v1.RecommendationR\x0frecommendations\x12#\n" +
 	"\rdecision_date\x18\x03 \x01(\tR\fdecisionDate\x12\x19\n" +
-	"\bbuy_date\x18\x04 \x01(\tR\abuyDate\"\xe5\x01\n" +
+	"\bbuy_date\x18\x04 \x01(\tR\abuyDate\x12#\n" +
+	"\rweek_relation\x18\x05 \x01(\tR\fweekRelation\"\x8a\x02\n" +
 	"\x0fWeekPerformance\x12\x12\n" +
 	"\x04week\x18\x01 \x01(\tR\x04week\x12\x14\n" +
 	"\x05total\x18\x02 \x01(\x05R\x05total\x12\x18\n" +
@@ -3308,7 +3325,8 @@ const file_strategy_v1_strategy_proto_rawDesc = "" +
 	"avgRetWeek\x12\"\n" +
 	"\rwin_rate_week\x18\x05 \x01(\x01R\vwinRateWeek\x12\"\n" +
 	"\ravg_ret_month\x18\x06 \x01(\x01R\vavgRetMonth\x12$\n" +
-	"\x0ewin_rate_month\x18\a \x01(\x01R\fwinRateMonth\"C\n" +
+	"\x0ewin_rate_month\x18\a \x01(\x01R\fwinRateMonth\x12#\n" +
+	"\rdecision_date\x18\b \x01(\tR\fdecisionDate\"C\n" +
 	"\x1cGetPerformanceSummaryRequest\x12#\n" +
 	"\rstrategy_code\x18\x01 \x01(\tR\fstrategyCode\"\xb7\x01\n" +
 	"\x1dGetPerformanceSummaryResponse\x122\n" +

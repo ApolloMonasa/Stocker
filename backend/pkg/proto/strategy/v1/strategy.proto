@@ -84,6 +84,7 @@ message GetRecommendationsResponse {
   repeated Recommendation recommendations = 2; // 按综合分倒序
   string decision_date = 3; // 生成本期名单使用的收盘行情日期
   string buy_date = 4; // 绩效跟踪的开盘买入基准日
+  string week_relation = 5; // 周度名单相对北京时间本周的位置：current / previous / older
 }
 
 message WeekPerformance {
@@ -94,6 +95,7 @@ message WeekPerformance {
   double win_rate_week = 5; // 0~1
   double avg_ret_month = 6;
   double win_rate_month = 7;
+  string decision_date = 8; // 历史选择器显示实际选股日，节假日可能早于周五
 }
 
 message GetPerformanceSummaryRequest {

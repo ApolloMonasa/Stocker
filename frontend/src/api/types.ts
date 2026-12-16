@@ -28,11 +28,13 @@ export interface RecommendationsResponse {
   week: string
   decision_date?: string
   buy_date?: string
+  week_relation?: 'current' | 'previous' | 'older'
   recommendations: Recommendation[]
 }
 
 export interface WeekPerformance {
   week: string
+  decision_date?: string
   total: number
   tracked: number
   avg_ret_week: number

@@ -47,8 +47,12 @@ func TestLatestDataDateFollowsBars(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.DataDate != last || res.RunID != 0 || res.Skipped == "" {
-		t.Fatalf("行情只到 %s，不应提前生成推荐: %+v", last, res)
+	if res.RunID == 0 {
+		if res.DataDate != last || res.Skipped == "" {
+			t.Fatalf("未能补算时应提示行情截至 %s：%+v", last, res)
+		}
+	} else if res.Week != weekOf(dateMinusDays(today, 7)) || res.DataDate > last || !s.IsLastTradeDayOfWeek(ctx, res.DataDate) {
+		t.Fatalf("今天尚未收盘，只能使用上周最后一个交易日的名单：%+v", res)
 	}
 
 	// 同步进行到一半：今天先到了一半的股票——不算到齐，截止日不往前走
