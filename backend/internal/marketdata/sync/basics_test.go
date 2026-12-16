@@ -563,6 +563,12 @@ func TestBasicsPlanIgnoresFutureCalendar(t *testing.T) {
 		}
 	}
 
+	// 只清了最近 20 天，已有的更早截面仍计入全库进度。本次应恰好新增一天。
+	previous, err := database.LoadBasicsProgress(context.Background(), r.DB, "", *clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	// 「每日指标」按钮（只保证最新截面）：一次调用取的是最新交易日的截面，不是未来的某一天
 	d := runBasics(t, r, 0, "")
 	if d["date"] != last || d["rows"] != float64(5) || len(fake.calls) != 1 || fake.calls[0] != last+"@0/6000" {
@@ -587,8 +593,8 @@ func TestBasicsPlanIgnoresFutureCalendar(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if prog.Latest != last || prog.Snapshots != 1 {
-		t.Fatalf("进度应为最新截面 %s、1 个截面: %+v", last, prog)
+	if prog.Latest != last || prog.Snapshots != previous.Snapshots+1 {
+		t.Fatalf("应新增 %s 的截面，原有 %d 个，实际进度: %+v", last, previous.Snapshots, prog)
 	}
 	var open []string // 最早的日线以来、今天及以前的交易日（升序）——进度的决策日下限就是最早的日线
 	var first string
