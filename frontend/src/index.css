@@ -83,7 +83,7 @@ body {
   content: '';
   position: absolute;
   inset: -192px;
-  background: radial-gradient(closest-side, var(--glow) calc(100% - var(--glow-fade, 384px)), transparent);
+  background: radial-gradient(closest-side, var(--glow) calc(100% - 384px), transparent);
 }
 .glow-1 {
   width: 560px;
@@ -135,22 +135,45 @@ body::after {
   background-size: 160px 160px;
 }
 
-/* 高分屏软件渲染时，切换主题会重绘整屏噪点和多层柔光。登录页保留原纹理。
-   静止的柔光按 1/4 边长绘制再放大，中心、半径和 384px 的渐变宽度保持不变。 */
+/* 高分屏下把静止的三层柔光和底色合为一张背景，避免软件渲染时反复叠加整屏像素。
+   按 1/4 边长绘制，中心和半径对应上面的 .glow-1/2/3。登录页保留原纹理。 */
 @media (min-resolution: 1.5dppx) {
+  .ambient-glow {
+    display: none;
+  }
   body:has(.ambient-glow) {
     transition: none;
   }
   body:has(.ambient-glow)::after {
     content: none;
   }
-  .ambient-glow::before {
-    --glow-fade: 96px;
-    inset: 50% auto auto 50%;
-    width: calc(25% + var(--glow-fade));
-    height: calc(25% + var(--glow-fade));
-    transform: translate(-50%, -50%) scale(4);
+  body:has(.ambient-glow)::before {
+    content: '';
+    position: fixed;
+    pointer-events: none;
+    top: 0;
+    left: 0;
+    width: 25%;
+    height: 25%;
+    transform-origin: top left;
+    transform: scale(4);
     will-change: transform;
+    background:
+      radial-gradient(100.5px at calc(52% + 52.5px) calc(38% + 52.5px), var(--glow-3) 4.5px, transparent),
+      radial-gradient(133px at 40px calc(100% - 30px), var(--glow-2) 37px, transparent),
+      radial-gradient(118px at calc(100% - 45px) 35px, var(--glow-1) 22px, transparent),
+      var(--bg);
+  }
+}
+
+/* 切换主题时，避免高分屏上每个控件的颜色、描边和阴影同时逐帧重绘。
+   只作用于主布局，弹窗和抽屉保留各自的开合动画。 */
+@media (min-resolution: 1.5dppx), (prefers-reduced-motion: reduce) {
+  :root[data-theme-change] .ant-layout,
+  :root[data-theme-change] .ant-layout *,
+  :root[data-theme-change] .ant-layout *::before,
+  :root[data-theme-change] .ant-layout *::after {
+    transition: none !important;
   }
 }
 

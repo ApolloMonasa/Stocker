@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
+import { createContext, useContext, useLayoutEffect, useState, type ReactNode } from 'react'
 
 export type ThemeMode = 'light' | 'dark'
 
@@ -20,12 +20,22 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     return window.matchMedia?.('(prefers-color-scheme: light)').matches ? 'light' : 'dark'
   })
 
-  useEffect(() => {
-    document.documentElement.dataset.theme = mode
+  useLayoutEffect(() => {
+    const root = document.documentElement
+    root.dataset.theme = mode
     localStorage.setItem(THEME_STORAGE_KEY, mode)
+    if (!root.hasAttribute('data-theme-change')) return
+    // 新配色绘制一帧后恢复正常的交互过渡。连续切换时取消前一次的清理。
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => root.removeAttribute('data-theme-change'))
+    })
+    return () => cancelAnimationFrame(frame)
   }, [mode])
 
-  const toggle = () => setMode((m) => (m === 'dark' ? 'light' : 'dark'))
+  const toggle = () => {
+    document.documentElement.setAttribute('data-theme-change', '')
+    setMode((m) => (m === 'dark' ? 'light' : 'dark'))
+  }
 
   return (
     <ThemeContext.Provider value={{ mode, isDark: mode === 'dark', toggle }}>
